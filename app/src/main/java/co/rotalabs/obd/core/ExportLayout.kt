@@ -4,7 +4,7 @@ package co.rotalabs.obd.core
  * Organização do .zip exportado, por categoria:
  *
  * - `coleta/NN-passo/`: as leituras de cada passo da Coleta guiada (recortadas das sessões pelos
- *   marcadores `coleta`) e o relatório, quando o passo é uma Descoberta;
+ *   marcadores `coleta`) e o relatório, quando o passo é uma Descoberta ou a gravação da viagem (eficiência);
  * - `descobertas/`: relatórios de Descobertas feitas fora da Coleta guiada;
  * - `sessoes-completas/`: as sessões inteiras, sem recorte;
  * - `garagem/`: garagem e vencimentos;
@@ -69,6 +69,7 @@ object ExportLayout {
         appendLine()
         appendLine("coleta/              uma pasta por passo da Coleta guiada, com as leituras do passo")
         appendLine("                     (recortadas das sessões) e o relatório, se o passo é uma Descoberta")
+        appendLine("                     ou a gravação da viagem (eficiência: consumo, λ e EGR por faixa)")
         appendLine("descobertas/         relatórios de Descobertas feitas fora da Coleta guiada")
         appendLine("sessoes-completas/   cada conexão com o adaptador, inteira, sem recorte")
         appendLine("garagem/             garagem e vencimentos")

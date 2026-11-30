@@ -49,6 +49,7 @@ import co.rotalabs.obd.core.ObdPids
 import co.rotalabs.obd.core.ObdResult
 import co.rotalabs.obd.core.SimulatedLink
 import co.rotalabs.obd.core.SleepPolicy
+import co.rotalabs.obd.core.TripReport
 import co.rotalabs.obd.core.Vehicle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -225,6 +226,18 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private val trip = FuelEstimate.Trip()
     private val smoother = FuelEstimate.Smoother()
 
+    /** Linha de base de eficiência da gravação da viagem em andamento (uma por gravação). */
+    private var tripAcc: TripReport.Accumulator? = null
+
+    /** Relatório de eficiência da última viagem gravada (o mais novo da pasta, ao abrir o app). */
+    private val _tripReport = MutableStateFlow(latestTripReport())
+    val tripReport: StateFlow<String?> = _tripReport
+
+    private fun latestTripReport(): String? = runCatching {
+        sessionsDir.listFiles { f -> f.isFile && f.name.startsWith("relatorio_") && f.name.endsWith("_viagem.md") }
+            ?.maxByOrNull { it.name }?.readText()
+    }.getOrNull()
+
     /** Consumo instantâneo suavizado, já em texto ("11,8 km/L ▲", "∞ km/L"), para o painel. */
     private val _instantText = MutableStateFlow<String?>(null)
     private val _tripAverage = MutableStateFlow<Double?>(null)
@@ -256,6 +269,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        // Lista salva por uma versão anterior: refaz os calculados (ex.: λ) sem esperar o Ao vivo ou a Descoberta.
+        _liveAvailable.value.filter { it < 0x100 }.takeIf { it.isNotEmpty() }?.let { setLiveAvailable(it) }
         keepRunningInBackground()
         driveFloatingPanel()
         autoConnectOnStart()
@@ -290,6 +305,10 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 (mod == Modules.ENGINE.id && req == PerfilMitsubishi.REQ_2103)
             if (req != null && wanted) {
                 PerfilMitsubishi.hex(fields["resp"] as? String)?.let { _transmission.value = _transmission.value + (req to (it to System.currentTimeMillis())) }
+                // Marcha engatada para o relatório da viagem (consumo por marcha e marcha do cruzeiro).
+                if (mod == Modules.TRANSMISSION.id && req == PerfilMitsubishi.REQ_2102 && profileActive()) {
+                    tripAcc?.gear(System.currentTimeMillis(), PerfilMitsubishi.gear(PerfilMitsubishi.hex(fields["resp"] as? String)))
+                }
                 if (req == PerfilMitsubishi.REQ_2103) rememberEcuOdometer()
             }
             return
@@ -300,6 +319,13 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val readings = _pidReadings.value + (pid to PanelItems.Reading(value, now))
         _pidReadings.value = readings
+        val sample = tripAcc?.add(now, pid, value)
+        // λ estimado na chegada do MAF, com carga e rotação recentes; no corte de injeção some.
+        if (pid == 0x10) {
+            fun recent(p: Int) = readings[p]?.takeIf { now - it.atMillis <= LAMBDA_PAIR_MS }?.value
+            val l = TripReport.lambda(value, recent(0x04), recent(0x0C))
+            _pidReadings.value = if (l != null) readings + (LiveSelection.LAMBDA to PanelItems.Reading(l, now)) else readings - LiveSelection.LAMBDA
+        }
         // (o resto da função trata os PIDs do motor)
         // A cada rotação lida, soma o consumo estimado da viagem com a carga e a velocidade mais recentes.
         if (pid == 0x0C) {
@@ -311,6 +337,30 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 smoother.add(load, value, speed, now)
                 _instantText.value = FuelEstimate.instantText(smoother.value(), smoother.fuelCut(), trip.average())
             }
+        }
+        sample?.let { recordConsumption(it) }
+    }
+
+    /**
+     * Uma linha `consumo` por rotação lida na gravação da viagem: o instantâneo (cru e suavizado, o mesmo do
+     * painel), a fase e a faixa. Assim a análise vê o consumo de cada momento sem refazer as contas.
+     */
+    private fun recordConsumption(s: TripReport.Sample) {
+        val smooth = smoother.value()?.takeIf { it.second == "km/L" }?.first
+        val now = System.currentTimeMillis()
+        // Só valor recente; sem leitura, null (falha de leitura nunca vira zero).
+        fun recent(id: Int, maxAge: Long) = _pidReadings.value[id]?.takeIf { now - it.atMillis <= maxAge }?.value
+        runCatching {
+            recorder?.record(
+                "consumo",
+                mapOf(
+                    "fase" to s.phase.id, "faixa" to s.band.label, "vel" to s.speedKmh, "rpm" to s.rpm, "carga" to s.loadPct,
+                    "marcha" to s.gear, "variacao_kmh_s" to s.slopeKmhPerS, "l_h" to s.litersPerHour,
+                    "km_l" to s.kmPerLiter, "km_l_suave" to smooth, "media_km_l" to _tripAverage.value,
+                    "pedal" to s.pedalPct, "temp_motor" to s.coolantC, "rpm_por_kmh" to s.rpmPerKmh,
+                    "egr" to recent(0x2C, 5_000L), "lambda" to recent(LiveSelection.LAMBDA, 5_000L),
+                ),
+            )
         }
     }
 
@@ -890,6 +940,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                         LiveSelection.BOOST -> LiveSelection.boostBar(raw[0x0B]?.second, raw[0x33]?.second) to d.unit
                         LiveSelection.CONSUMPTION -> smoother.value() ?: (null to d.unit)
                         LiveSelection.TRIP_AVG -> _tripAverage.value to d.unit
+                        LiveSelection.LAMBDA -> _pidReadings.value[LiveSelection.LAMBDA]?.takeIf { System.currentTimeMillis() - it.atMillis <= 10_000 }?.value to d.unit
                         else -> null to d.unit
                     }
                     val missing = d.needs.firstOrNull { raw[it]?.second == null }
@@ -1028,6 +1079,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             val rec = recorder
             val started = System.currentTimeMillis()
             _guidedRun.value = GuidedRun(step.id, started)
+            val openEnded = action is GuidedCollection.Action.Watch && action.durationSec == null
+            tripAcc = if (openEnded) TripReport.Accumulator() else null
             runCatching {
                 rec?.record(ExportLayout.MARKER_KIND, mapOf("event" to ExportLayout.EVENT_START, "step" to step.id, "title" to step.title) + versionFields())
             }
@@ -1045,11 +1098,12 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 setGuidedDone(step.id, true)
             } finally {
                 // A gravação da viagem não tem duração: termina quando para, e vale se gravou ao menos 1 minuto.
-                val openEnded = action is GuidedCollection.Action.Watch && action.durationSec == null
                 if (openEnded && System.currentTimeMillis() - started >= 60_000L) {
                     status = "gravado"
                     setGuidedDone(step.id, true)
+                    tripAcc?.let { writeTripReport(it, started, step.id) }
                 }
+                tripAcc = null
                 runCatching {
                     rec?.record(ExportLayout.MARKER_KIND, mapOf("event" to ExportLayout.EVENT_END, "step" to step.id, "status" to status))
                 }
@@ -1058,6 +1112,16 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 _guidedRun.value = null
             }
         }
+    }
+
+    /** Grava o relatório de eficiência da viagem ao lado da sessão (entra na pasta do passo no .zip). */
+    private fun writeTripReport(acc: TripReport.Accumulator, started: Long, stepId: String, quiet: Boolean = false) {
+        runCatching {
+            val text = TripReport.text(acc, started, versionLabel())
+            File(sessionsDir, ExportLayout.guidedReportName(started, stepId)).writeText(text)
+            _tripReport.value = text
+            if (!quiet) log("Relatório de eficiência da viagem gravado")
+        }.onFailure { log("Não deu para gravar o relatório da viagem: ${it.message}") }
     }
 
     /** Monta o Ao vivo a partir das leituras da gravação da viagem: só o que ela está lendo aparece. */
@@ -1071,6 +1135,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 LiveSelection.BOOST -> LiveSelection.boostBar(fresh(0x0B), fresh(0x33))?.let { LiveValue(id, name, "bar", it) }
                 LiveSelection.CONSUMPTION -> smoother.value()?.let { (v, u) -> LiveValue(id, name, u, v, text = if (smoother.fuelCut()) "∞" else null) }
                 LiveSelection.TRIP_AVG -> LiveValue(id, name, "km/L", _tripAverage.value)
+                LiveSelection.LAMBDA -> fresh(LiveSelection.LAMBDA)?.let { LiveValue(id, name, "λ", it) }
                 in PerfilMitsubishi.ids -> profileValue(id).let { (v, t) -> if (v == null && t == null) null else LiveValue(id, name, LiveSelection.unit(id), v, text = t) }
                 else -> fresh(id)?.let { LiveValue(id, name, LiveSelection.unit(id), LiveSelection.shown(id, it)) }
             }
@@ -1086,8 +1151,25 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         val rotation = if (a.rotateKnown <= 0) emptyList() else
             knownLids().orEmpty().flatMap { (m, lids) -> lids.map { GuidedCollection.Read(m, 0x21, it) } }.filter { it !in fixed }
         var rotIdx = 0
+        var lastDtcMs = 0L
+        var lastReportMs = start
         while (kotlin.coroutines.coroutineContext.isActive) {
             if (a.durationSec != null && System.currentTimeMillis() - start >= a.durationSec * 1000L) break
+            val acc = tripAcc
+            if (a.durationSec == null && acc != null) {
+                val now = System.currentTimeMillis()
+                // Códigos do motor: para saber em que momento (velocidade, carga, EGR, temperatura) um P2426 aparece.
+                if (now - lastDtcMs >= TRIP_DTC_EVERY_MS) {
+                    lastDtcMs = now
+                    for (d in e.readDtcs(Modules.ENGINE, listOf("03", "07"))) acc.dtcs(System.currentTimeMillis(), d.mode, d.codes)
+                }
+                // O relatório não depende de a gravação terminar direito (a central pode desligar no meio).
+                val run = _guidedRun.value
+                if (run != null && now - lastReportMs >= TRIP_REPORT_EVERY_MS) {
+                    lastReportMs = now
+                    writeTripReport(acc, run.startedAt, run.stepId, quiet = true)
+                }
+            }
             // Na viagem, o que está marcado no painel flutuante também é lido, para ele não mostrar "—".
             val extra = if (a.durationSec != null) emptyList() else {
                 val have = a.reads.filter { it.service == 0x01 && it.module == Modules.ENGINE }.map { it.id }.toSet()
@@ -1099,7 +1181,10 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 List(minOf(a.rotateKnown, rotation.size)) { rotation[(rotIdx + it) % rotation.size] }.also { rotIdx = (rotIdx + it.size) % rotation.size }
             // Na viagem, carga, rotação e velocidade entram a cada 3 leituras: o consumo instantâneo fica com
             // cerca de 1 s de atraso em vez de uma volta inteira (~3 s).
-            val all = a.reads + extra + rotated
+            // PID padrão que o motor não informa não é pedido: cada um custaria uma espera por volta em outro carro.
+            val supportedNow = engineSupported
+            // Lista vazia (motor não respondeu ao 0100) conta como desconhecida: lê tudo, como antes.
+            val all = a.reads.filter { it.service != 0x01 || supportedNow.isNullOrEmpty() || it.id in supportedNow } + extra + rotated
             val core = if (a.durationSec == null) all.filter { it.service == 0x01 && it.id in FAST_PIDS } else emptyList()
             val seq = if (core.isEmpty()) all else (all - core.toSet()).chunked(3).flatMap { core + it }.ifEmpty { core }
             for ((i, r) in seq.withIndex()) {
@@ -1230,7 +1315,13 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_KNOWN_LIDS = "lids_conhecidos"
         private const val KEY_PROFILE_OFFERED = "perfil_mitsubishi_oferecido"
         private const val KEY_AUTO_TRIP = "gravar_viagem_sozinho"
-        private val FAST_PIDS = setOf(0x04, 0x0C, 0x0D)
+        // O pedal entra junto: a fase da viagem (pé solto em D ou cruzeiro) é decidida a cada rotação.
+        private val FAST_PIDS = setOf(0x04, 0x0C, 0x0D, 0x49)
+        /** Na gravação da viagem: códigos do motor (03 e 07) no começo e a cada 5 min; relatório regravado a cada 2 min. */
+        private const val TRIP_DTC_EVERY_MS = 5 * 60_000L
+        private const val TRIP_REPORT_EVERY_MS = 2 * 60_000L
+        /** O λ do Ao vivo cruza o MAF com carga e rotação lidas até esse tempo antes. */
+        private const val LAMBDA_PAIR_MS = 3_000L
         private const val AUTO_TRIP_VOLTS = 13.0
         private const val KEY_PANEL_ITEMS = "painel_flutuante_itens"
         private const val KEY_PANEL_X = "painel_flutuante_x"

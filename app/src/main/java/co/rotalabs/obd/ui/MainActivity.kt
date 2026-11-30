@@ -176,7 +176,7 @@ private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> U
             when (tab) {
                 Tab.CONNECT -> ConnectScreen(vm)
                 Tab.GARAGE -> GarageScreen(vm)
-                Tab.GUIDED -> GuidedScreen(vm, shareZip)
+                Tab.GUIDED -> GuidedScreen(vm, shareZip, shareText)
                 Tab.DISCOVERY -> DiscoveryScreen(vm, shareText, shareZip)
                 Tab.LIVE -> LiveScreen(vm) { tab = Tab.CONNECT }
                 Tab.DTC -> DtcScreen(vm)
