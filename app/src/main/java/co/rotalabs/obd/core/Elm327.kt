@@ -118,7 +118,7 @@ class Elm327(
     data class DtcRead(val module: Module, val mode: String, val codes: List<String>?, val result: ObdResult)
 
     /** Lê códigos armazenados (03), pendentes (07) e permanentes (0A). codes == null: módulo não respondeu. */
-    suspend fun readDtcs(module: Module): List<DtcRead> = listOf("03", "07", "0A").map { mode ->
+    suspend fun readDtcs(module: Module, modes: List<String> = listOf("03", "07", "0A")): List<DtcRead> = modes.map { mode ->
         val r = request(module, mode, 3000, kind = "dtc")
         val codes = when (r) {
             is ObdResult.Ok -> Dtc.decode(r.bytes)

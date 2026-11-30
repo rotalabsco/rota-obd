@@ -20,7 +20,15 @@ Uma linha JSON por observação. Campos comuns:
 
 Tipos (`kind`): `session`, `adapter`, `probe`, `modules`, `supported`, `pid` (com `name`, `unit`,
 `value`), `vehicle_info`, `dtc`, `dtc_decoded` (com `codes`), `lid_sweep`, `lid_sweep_aborted`,
-`lid_watch`, `clear_dtc`, `raw`, `coleta`.
+`lid_watch`, `clear_dtc`, `raw`, `coleta`, `consumo`.
+
+`consumo` só aparece na gravação da viagem, uma linha a cada rotação lida (~1 por segundo): `fase` (`parado`,
+`acelerando`, `cruzeiro`, `desacelerando`, `embalado` = pé solto em D com o motor em lenta, `freio_motor` = carga 0),
+`faixa` de velocidade, `vel`, `rpm`, `carga`, `pedal`, `marcha` (perfil da Pajero; null em P/R/N), `variacao_kmh_s`
+(variação da velocidade nos últimos ~4 s), `rpm_por_kmh` (para a patinação do conversor), `temp_motor`, `egr`
+(comandada), `lambda` (estimado), `l_h` e `km_l` (instantâneo cru, pelo modelo de consumo; `km_l` null parado),
+`km_l_suave` (o do painel) e `media_km_l` (média da viagem até ali). São estimativas derivadas das linhas `pid`,
+gravadas para a análise não precisar refazer as contas; valor sem leitura recente fica null.
 
 `session` (a primeira linha de cada arquivo) e o início de cada passo da `coleta` trazem a versão: `app_version`,
 `app_build` (o número da Versão de teste), `android` (nível da API) e `aparelho`. Os relatórios e o
@@ -43,6 +51,15 @@ Exemplo:
 
 Texto gerado pela Descoberta, o mesmo de "Compartilhar relatório". Quando a Descoberta é um passo da Coleta guiada, o nome
 leva o id do passo: `relatorio_<timestamp>_<passo>.md`.
+
+A gravação da viagem também deixa um relatório, `relatorio_<timestamp>_viagem.md`, quando grava ao menos 1 minuto (é
+regravado a cada 2 minutos, para não se perder se a central desligar no meio): a linha de base de eficiência
+(`core/TripReport.kt`). Por faixa de velocidade (parado, 5–40, 40–60, 60–95, 95–120, acima de
+120 km/h) e por fase (parado, acelerando, cruzeiro, desacelerando, pé solto) traz consumo estimado, λ estimado (MAF ÷ diesel do modelo de consumo), corte de injeção, EGR comandada e erro
+(PIDs 2C e 2D), MAF, turbo e rail, o λ com o pé no fundo (carga a partir de 90%), o cruzeiro por faixa com rotação e marcha mais usada, o consumo e a patinação do conversor por marcha, o tempo e o
+diesel com o motor frio (abaixo de 70 °C), a diferença de altitude pela barométrica e os códigos de falha do motor (lidos
+no começo e a cada 5 minutos, com velocidade, carga, EGR e temperatura de quando um código novo apareceu). Aparece em Coleta guiada → Gravar a
+viagem, com "Compartilhar relatório", e vai para a pasta do passo no `.zip`.
 
 ## Garagem: `garagem.json`
 

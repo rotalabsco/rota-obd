@@ -111,6 +111,29 @@ Gravação automática nas duas pernas: 10:21–10:46 e 12:51–13:22. Painel no
   vai a 0 na lenta como deveria. O candidato é o `214A`.
 - Falta ainda a média do painel numa viagem, para conferir os 122 mm³ contra o computador de bordo.
 
+## Linha de base de eficiência (30/11/2026)
+
+Objetivo: ter números da viagem antes de qualquer mexida na EGR ou na central, por faixa de velocidade (cidade a
+40–60 km/h, estrada a 95–120 km/h).
+
+- **Sem sonda lambda.** A central não informa nenhum PID de sonda (`13`, `1D`, `14`–`1B`, `24`–`2B`, `34`–`3B`, `44`).
+  O λ é estimado: ar do MAF (`10`) ÷ diesel do modelo de consumo (carga × 122 mm³) ÷ 14,5. Na lenta de 21/11
+  (MAF 15,3 g/s, carga 13,9%, 663 rpm) dá λ ≈ 3,3. Em carga baixa o modelo superestima o diesel (≈ 17 mm³ contra
+  8–10 mm³ no `214A`), então o λ ali é um piso.
+- **A gravação da viagem passou a ler** MAF (`10`), EGR comandada (`2C`) e erro (`2D`), coletor (`0B`), barométrica
+  (`33`) e rail (`23`) a cada volta, e o pedal (`49`) junto com carga, rotação e velocidade. Os LIDs `2101` e `2102` do
+  motor saíram das leituras fixas e ficam no rodízio. Cada leitura leva ~76 ms (mediana em 21/11): a volta fica em ~3–4 s.
+  Códigos do motor (03 e 07) são lidos no começo e a cada 5 minutos, para saber em que situação o P2426 volta.
+- **Pé solto em D não é cruzeiro.** O conversor desacopla e o motor volta à lenta com carga ~13%; o pedal (`49`, 0 com o
+  pé solto) separa essa fase ("embalado"). Carga 0 andando só no freio motor, no manual.
+- **Patinação do conversor** por marcha, sem relação fixa: o valor baixo de rotação ÷ velocidade (10% mais baixos, com o
+  pé no acelerador, a partir de 20 km/h) contra a mediana e o tempo mais de 5% acima dele.
+- **Antes e depois de uma reprogramação**, o consumo e o λ estimados não servem para comparar: depois de mexer na
+  central, a carga informada pode não corresponder ao diesel injetado, e sem a EGR o MAF sobe em carga parcial. O que
+  vale: abastecimentos de tanque cheio na Garagem e os sensores por faixa (MAF, turbo, rail).
+- O erro da EGR (`2D`) mostra se a válvula segue o comando. Ele não confirma o P2426, que é o circuito da válvula de
+  arrefecimento (bypass do radiador da EGR).
+
 ## Plano de teste no carro
 
 1. Fechar o Car Scanner. Ignição ligada, abrir o app, conectar ao Vgate.

@@ -20,7 +20,7 @@ object PanelItems {
     private val shortLabels = mapOf(
         0x05 to "Motor", 0x0C to "Rotação", 0x0D to "Velocidade", 0x04 to "Carga",
         PerfilMitsubishi.ATF to "Câmbio", PerfilMitsubishi.GEAR to "Marcha",
-        LiveSelection.BOOST to "Turbo", LiveSelection.CONSUMPTION to "Consumo", LiveSelection.TRIP_AVG to "Média", 0x23 to "Rail", 0x0F to "Ar admissão", 0x0B to "Coletor",
+        LiveSelection.BOOST to "Turbo", LiveSelection.CONSUMPTION to "Consumo", LiveSelection.TRIP_AVG to "Média", LiveSelection.LAMBDA to "Lambda", 0x23 to "Rail", 0x0F to "Ar admissão", 0x0B to "Coletor",
         0x33 to "Barométrica", 0x42 to "Módulo", 0x49 to "Pedal", 0x2C to "EGR", 0x2D to "Erro EGR",
         0x10 to "Fluxo de ar", 0x11 to "Borboleta", 0x4C to "Borboleta cmd.", 0x5C to "Óleo",
         0x5E to "Consumo", 0x2F to "Tanque", 0x1F to "Tempo ligado",

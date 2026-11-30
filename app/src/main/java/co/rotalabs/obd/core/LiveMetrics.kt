@@ -27,7 +27,7 @@ object Formato {
     fun casasPara(unidade: String, v: Double): Int = when (unidade) {
         "rpm", "km/h", "km", "s", "Nm", "kPa", "%", "" -> 0
         "°C" -> if (kotlin.math.abs(v) >= 100) 0 else 1
-        "V", "L/h", "g/s", "km/L" -> 1
+        "V", "L/h", "g/s", "km/L", "λ" -> 1
         "bar" -> if (kotlin.math.abs(v) >= 100) 0 else 2
         else -> if (kotlin.math.abs(v) >= 100) 0 else 1
     }

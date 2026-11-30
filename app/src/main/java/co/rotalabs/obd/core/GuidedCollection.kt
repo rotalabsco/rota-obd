@@ -59,6 +59,13 @@ object GuidedCollection {
     private val COOLANT = pid(0x05)
     private val SPEED = pid(0x0D)
     private val LOAD = pid(0x04)
+    private val MAF = pid(0x10)
+    private val EGR_CMD = pid(0x2C)
+    private val EGR_ERR = pid(0x2D)
+    private val MAP = pid(0x0B)
+    private val BARO = pid(0x33)
+    private val RAIL = pid(0x23)
+    private val PEDAL = pid(0x49)
 
     private val gearCues = listOf(
         Cue(0, "Pé firme no freio. Alavanca em P"),
@@ -96,7 +103,10 @@ object GuidedCollection {
                 "(aparece uma notificação do Rota.OBD). Ninguém precisa mexer na central. " +
                 "Para sozinho quando o motor fica desligado por 2 minutos; depois de uma parada, toque em Começar de novo.",
             Action.Watch(
-                listOf(lid(T, 0x08), lid(T, 0x02), lid(E, 0x01), lid(E, 0x02), RPM, SPEED, COOLANT, LOAD),
+                // MAF, EGR (comandada e erro), coletor, barométrica, rail e pedal: a linha de base de eficiência da
+                // viagem ([TripReport]); o pedal separa o pé solto em D (motor em lenta) do cruzeiro. Os LIDs 21 01 e
+                // 21 02 do motor (velocidade e temperatura, já conhecidos) ficam no rodízio.
+                listOf(lid(T, 0x08), lid(T, 0x02), RPM, SPEED, COOLANT, LOAD, PEDAL, MAF, EGR_CMD, EGR_ERR, MAP, BARO, RAIL),
                 null,
                 listOf(Cue(0, "Pode dirigir. Não precisa mexer em nada")),
                 rotateKnown = 8,

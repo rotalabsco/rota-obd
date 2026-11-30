@@ -50,12 +50,13 @@ import java.util.Locale
  * roda a leitura sozinho e marca no arquivo o começo e o fim, para a análise e a exportação.
  */
 @Composable
-fun GuidedScreen(vm: ObdViewModel, shareZip: () -> Unit) {
+fun GuidedScreen(vm: ObdViewModel, shareZip: () -> Unit, shareText: (String) -> Unit) {
     val done by vm.guidedDone.collectAsState()
     val run by vm.guidedRun.collectAsState()
     val busy by vm.busy.collectAsState()
     val conn by vm.conn.collectAsState()
     val autoTrip by vm.autoTrip.collectAsState()
+    val tripReport by vm.tripReport.collectAsState()
     var selectedId by remember { mutableStateOf(GuidedCollection.nextPending(null, done)?.id ?: GuidedCollection.steps.first().id) }
     // Ao terminar um passo, leva para o próximo que falta.
     LaunchedEffect(done) {
@@ -88,6 +89,12 @@ fun GuidedScreen(vm: ObdViewModel, shareZip: () -> Unit) {
                     } else {
                         Text(step.howTo, style = MaterialTheme.typography.bodyLarge, color = Rl.text2)
                         if (step.id in done) Badge("Feito", accent = true)
+                        // Linha de base de eficiência da última viagem: consumo e λ por faixa, EGR, sensores.
+                        val report = tripReport
+                        if (step.id == TRIP_STEP && report != null) {
+                            Overline("Eficiência da última viagem")
+                            Text(report, style = RlType.mono, fontSize = 12.sp, color = Rl.text2)
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -103,6 +110,9 @@ fun GuidedScreen(vm: ObdViewModel, shareZip: () -> Unit) {
                         )
                     }
                     if (running == null && step.id in done) GhostButton("Desmarcar", { vm.setGuidedDone(step.id, false) })
+                    if (running == null && step.id == TRIP_STEP) tripReport?.let { r ->
+                        SecondaryButton("Compartilhar relatório", { shareText(r) }, icon = RlIcons.share)
+                    }
                     Spacer(Modifier.weight(1f))
                     if (running == null && step.action !is Action.Manual && conn !is ConnState.Connected) {
                         Text("Conecte ao adaptador primeiro", style = MaterialTheme.typography.bodyMedium, color = Rl.warning)
@@ -120,6 +130,8 @@ fun GuidedScreen(vm: ObdViewModel, shareZip: () -> Unit) {
         )
     }
 }
+
+private const val TRIP_STEP = "viagem"
 
 /** O passo pode tomar o lugar do Ao vivo e do Explorar 21; espera a Descoberta e a identificação do carro. */
 private fun canReplace(busy: String?): Boolean =
