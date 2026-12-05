@@ -76,7 +76,7 @@ fun ConsentChoices(basic: Boolean, trips: Boolean, onChange: (basic: Boolean, tr
         Text(
             "Nunca são enviados: placa, chassi completo, abastecimentos, manutenções, vencimentos, localização, nome ou " +
                 "endereço do adaptador. Não há conta, nome nem e-mail: o envio leva um número sorteado neste aparelho. " +
-                "Fica guardado por 12 meses e depois é apagado.",
+                "Fica guardado por 12 meses, em servidores da Cloudflare nos Estados Unidos, e depois é apagado.",
             style = MaterialTheme.typography.bodySmall, color = Rl.text2,
         )
     }

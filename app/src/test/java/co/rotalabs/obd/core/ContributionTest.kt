@@ -96,6 +96,41 @@ class ContributionTest {
     }
 
     @Test
+    fun chassiQueOAppNaoConheceTambemPerdeONumeroDeSerie() {
+        val vinHex = vin.toByteArray().joinToString("") { "%02X".format(it) }
+        val masked = Contribution.scrubVin("6190FF${vinHex}00", "")
+        assertFalse(masked.contains(serialHex))
+        assertEquals("6190FF" + vinHex.take(22) + "2A".repeat(6) + "00", masked)
+        assertEquals("no fim da resposta", "6190" + vinHex.take(22) + "2A".repeat(6), Contribution.scrubVin("6190$vinHex", null))
+        // Sequência mais curta ou mais longa que 17 não é chassi: fica como está.
+        assertEquals("FF" + vinHex.take(32) + "FF", Contribution.scrubVin("FF" + vinHex.take(32) + "FF", ""))
+        assertEquals("FF" + vinHex + "41FF", Contribution.scrubVin("FF" + vinHex + "41FF", ""))
+        // Carro sem chassi informado: o envio básico também sai sem o número de série.
+        val e = Contribution.basic(id, consent, "2026-12-06", app, adapter, car.copy(vin = ""), null, null, null,
+            listOf(Discovery.ModuleReport(Modules.ENGINE, emptyList(), emptyMap(), emptyMap(), emptyList(), listOf(Discovery.Lid(Modules.ENGINE, 0x90, ok("6190$vinHex"))))))
+        assertFalse(Contribution.json(e).contains(serialHex))
+    }
+
+    @Test
+    fun nenhumaParteDaViagemPassaDoLimiteDoServidor() {
+        // 6667 + 6667 + 6666: fatiando cada série ao meio, uma metade ficaria com 10.001 leituras.
+        val s = Contribution.TripSamples()
+        repeat(6667) { s.addValue(it.toLong(), "7E0", "010C", 1.0) }
+        repeat(6667) { s.addValue(it.toLong(), "7E0", "010D", 1.0) }
+        repeat(6666) { s.addValue(it.toLong(), "7E0", "0105", 1.0) }
+        val parts = trip(s)
+        var total = 0
+        for (p in parts) {
+            @Suppress("UNCHECKED_CAST")
+            val count = (p.obj("viagem")["series"] as List<Map<String, Any>>).sumOf { (it["t"] as List<*>).size }
+            assertTrue("parte com $count leituras", count <= Contribution.MAX_SAMPLES)
+            total += count
+        }
+        assertEquals(20_000, total)
+        assertEquals(parts.size, parts[0].obj("viagem")["partes"])
+    }
+
+    @Test
     fun modulosLevamSoLeiturasBoasEFalhasLidas() {
         @Suppress("UNCHECKED_CAST")
         val m = (basic()["modulos"] as List<Map<String, Any>>)[0]

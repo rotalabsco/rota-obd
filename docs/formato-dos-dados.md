@@ -143,9 +143,14 @@ Mudou o formato: muda nos dois, e sobe `Contribution.TERM` se mudar o que a pess
 | `modulos` (básico) | por módulo: PIDs suportados, leituras, códigos de falha, respostas do serviço 21 |
 | `viagem` (viagem) | `id`, `parte`, `partes`, `duracaoS` e `series`: por pedido, `t` (ms desde o começo) e `v` (valor) ou `h` (resposta crua) |
 
-Nunca entram: placa, chassi completo, nome do carro, abastecimentos, manutenções, vencimentos, hodômetro,
-nome ou endereço do adaptador, data e hora das leituras. Uma resposta crua que repita o chassi sai com o
-número de série trocado por `*`.
+Nunca entram: placa, chassi completo, nome do carro, abastecimentos, manutenções, vencimentos, o hodômetro
+digitado na Garagem, nome ou endereço do adaptador, data e hora das leituras. Uma resposta crua que repita o
+chassi sai com o número de série trocado por `*` (o chassi conhecido pelo app e qualquer sequência de 17 bytes
+com formato de chassi).
+
+Atenção: as respostas cruas do fabricante (serviços 21 e 22) vão como a central respondeu. Elas podem trazer
+contadores internos, como o contador de km da central do motor da Pajero (`21 03`). A política de privacidade
+cita essas respostas; ao mapear um carro novo, se aparecer ali algo que identifique a pessoa, o pedido sai da lista.
 
 - **Quando:** o básico depois de cada Descoberta completa (até 2 por dia); a viagem ao fim de uma gravação
   de 10 minutos ou mais (1 por dia), em partes de até 10.000 leituras. O modo demonstração não envia.

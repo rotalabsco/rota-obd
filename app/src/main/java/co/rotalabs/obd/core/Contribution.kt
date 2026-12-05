@@ -67,21 +67,32 @@ object Contribution {
      * dados do fabricante (serviços 21 e 22); só o app sabe qual é o chassi, então é aqui que ele sai.
      */
     fun scrubVin(hex: String, vin: String?): String {
+        val out = StringBuilder(hex.uppercase())
         val serial = cleanVin(vin).drop(11)
-        if (serial.length < 4) return hex
-        val needle = serial.toByteArray().joinToString("") { "%02X".format(it.toInt() and 0xFF) }
-        val up = hex.uppercase()
-        val out = StringBuilder(up)
-        var i = up.indexOf(needle)
-        while (i >= 0) {
-            if (i % 2 == 0) {
-                for (k in needle.indices step 2) { out[i + k] = '2'; out[i + k + 1] = 'A' }
-                i = up.indexOf(needle, i + needle.length)
-            } else {
-                i = up.indexOf(needle, i + 1)
+        if (serial.length >= 4) {
+            val needle = serial.toByteArray().joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+            var i = out.indexOf(needle)
+            while (i >= 0) {
+                if (i % 2 == 0) mask(out, i, needle.length)
+                i = out.indexOf(needle, i + if (i % 2 == 0) needle.length else 1)
             }
         }
+        // Chassi que o app não conhece (a central não respondeu ao pedido do chassi): qualquer sequência de
+        // exatamente 17 bytes com cara de chassi perde os 6 últimos. Em dado comum isso praticamente não acontece.
+        var run = 0
+        var b = 0
+        while (b + 1 < out.length) {
+            val c = (Character.digit(out[b], 16) shl 4) or Character.digit(out[b + 1], 16)
+            val vinChar = c in 0x30..0x39 || (c in 0x41..0x5A && c != 0x49 && c != 0x4F && c != 0x51)
+            if (vinChar) run++ else { if (run == 17) mask(out, b - 12, 12); run = 0 }
+            b += 2
+        }
+        if (run == 17) mask(out, b - 12, 12)
         return out.toString()
+    }
+
+    private fun mask(out: StringBuilder, from: Int, length: Int) {
+        for (k in from until from + length step 2) { out[k] = '2'; out[k + 1] = 'A' }
     }
 
     private fun printable(s: String, max: Int): String? =
@@ -166,7 +177,8 @@ object Contribution {
                     .associate { d -> d.mode to d.codes!!.filter(DTC::matches).take(200) },
                 "lids" to r.lids.mapNotNull { l ->
                     val ok = l.result as? ObdResult.Ok ?: return@mapNotNull null
-                    "21%02X".format(l.lid and 0xFF) to scrubVin(ok.hex, vin).take(8192)
+                    val hex = ok.hex.takeIf { it.length <= 8192 && HEX.matches(it.uppercase()) } ?: return@mapNotNull null
+                    "21%02X".format(l.lid and 0xFF) to scrubVin(hex, vin)
                 }.take(512).toMap(),
             )
         }
@@ -218,7 +230,10 @@ object Contribution {
         val all = samples.series.values.filter { it.t.isNotEmpty() }
         if (all.isEmpty()) return emptyList()
         val chars = all.sumOf { s -> s.t.size * 8L + s.v.size * 12L + s.h.sumOf { it.length + 3L } }
-        val wanted = maxOf((samples.size + MAX_SAMPLES - 1) / MAX_SAMPLES, ((chars + MAX_PART_CHARS - 1) / MAX_PART_CHARS).toInt(), 1)
+        // Cada série é fatiada por conta própria, então uma parte pode passar da média em até uma leitura por
+        // série: a conta já desconta essa folga, para nenhuma parte estourar o limite do servidor.
+        val room = (MAX_SAMPLES - all.size).coerceAtLeast(1)
+        val wanted = maxOf((samples.size + room - 1) / room, ((chars + MAX_PART_CHARS - 1) / MAX_PART_CHARS).toInt(), 1)
         val parts = minOf(wanted, MAX_PARTS)
         (0 until parts).mapNotNull { k ->
             // Com mais partes do que o limite, o fim da viagem fica de fora.
