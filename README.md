@@ -8,8 +8,24 @@ Feito primeiro para centrais multimídia Android e para a **Mitsubishi Pajero Fu
 mas o núcleo é genérico: qualquer carro OBD-II em CAN funciona com os dados padrão, e cada modelo novo
 entra como um **perfil** descoberto pela comunidade.
 
-> Estado: **versão 0.1, fase de descoberta.** Lê tudo o que o carro expõe e grava em arquivo para
-> montarmos os perfis. Consumo real e painel flutuante vêm nas próximas etapas.
+> **Versão 1.0.** O que mudou em cada versão está no [CHANGELOG.md](CHANGELOG.md).
+> Página do projeto: [rotalabs.co/br/labs/rota-obd](https://rotalabs.co/br/labs/rota-obd).
+
+## Funciona no meu carro?
+
+| O quê | Em quais carros |
+|---|---|
+| Conexão, Ao vivo com os dados padrão, turbo, falhas com descrição, Descoberta, gravação de viagem, painel flutuante, Garagem, vencimentos | Qualquer carro OBD-II em CAN de 11 bits (a maioria dos carros de 2008 em diante) |
+| Consumo em km/L e média da viagem | Carros em que a central informa a vazão (PID 5E); gasolina, etanol e flex com sensor de fluxo de ar ou com a cilindrada informada; diesel com perfil |
+| Temperatura do fluido do câmbio, marcha engatada, hodômetro pela central, λ estimado e relatório de eficiência | Só a Pajero Full 3.2 DI-D 4M41 (calibração `1860C02202`) |
+
+**Testado no carro: só a Pajero.** Nos outros o app deve funcionar, mas ninguém conferiu ainda. As contas de
+consumo para gasolina, etanol e flex são as fórmulas usuais de OBD, com teste automático, sem conferência
+num carro. Diesel sem PID 5E e sem perfil fica sem consumo: o app prefere não mostrar a mostrar errado.
+Carros em CAN de 29 bits ou K-Line provavelmente não respondem à leitura por módulo.
+
+Ao abrir pela primeira vez o app pergunta qual é o seu carro. Com o combustível e a cilindrada ele escolhe
+a conta de consumo; com a marca, o modelo e o motor ele identifica os dados que você exportar.
 
 ## Telas
 
@@ -18,6 +34,8 @@ entra como um **perfil** descoberto pela comunidade.
 | ![Ao vivo](docs/prints/ao-vivo.png) | ![Falhas](docs/prints/falhas.png) |
 | **Garagem** | **Conexão e modo de espera** |
 | ![Garagem](docs/prints/garagem.png) | ![Conexão](docs/prints/conexao.png) |
+| **Qual é o seu carro?** | |
+| ![Qual é o seu carro](docs/prints/qual-carro.png) | |
 
 Capturas do emulador em 1280×720 com o modo demonstração. Valores simulados.
 
@@ -26,8 +44,13 @@ Capturas do emulador em 1280×720 com o modo demonstração. Valores simulados.
 - Conecta por **BLE** (Vgate iCar Pro, clones FFF0/FFE0, Microchip) ou **Bluetooth clássico** (SPP)
 - **Descoberta**: módulos presentes, PIDs padrão suportados, VIN e calibração, códigos de falha
   (armazenados, pendentes e permanentes) e varredura do **serviço 21** (dados Mitsubishi) no motor e no câmbio
-- **Ao vivo**: os PIDs padrão que o motor suporta, em blocos grandes
-- **Falhas**: leitura por módulo e limpeza (modo 04) com confirmação
+- **Ao vivo**: os PIDs padrão que o motor suporta, em blocos grandes, com pressão do turbo e alertas
+- **Consumo** em km/L agora e na média da viagem, pela conta que serve para o seu carro
+- **Gravação automática da viagem** e leitura em segundo plano
+- **Painel flutuante** por cima do Maps e do player, com os valores que você escolher
+- **Pajero 4M41**: temperatura do fluido do câmbio, marcha engatada, hodômetro pela central e relatório de
+  eficiência da viagem (consumo, λ estimado e EGR por faixa de velocidade)
+- **Falhas**: leitura por módulo, com descrição em português, e limpeza (modo 04) com confirmação
 - **Explorar 21**: lê um identificador do fabricante sem parar e destaca os bytes que mudam
 - Grava cada leitura em **NDJSON** e exporta tudo em .zip; relatório em texto para compartilhar
 - **Modo demonstração** com um ELM327 simulado, para testar sem carro
@@ -39,31 +62,38 @@ Capturas do emulador em 1280×720 com o modo demonstração. Valores simulados.
 
 ## Instalar
 
-1. Baixe o `rota-obd-debug.apk` em **Releases → Versão de teste** (gerado automaticamente a cada mudança).
+1. Baixe o [`rota-obd.apk`](https://github.com/rotalabsco/rota-obd/releases/latest/download/rota-obd.apk) da última versão estável.
 2. Na central, permita instalar de fontes desconhecidas e abra o APK.
 3. Feche o Car Scanner/Torque: o adaptador aceita uma conexão por vez.
 4. Ignição ligada → **Conexão → Procurar adaptadores** → toque no seu adaptador.
-5. **Descoberta → Iniciar descoberta**. Ao final, **Exportar sessões (.zip)** e **Compartilhar relatório**.
+5. Responda qual é o seu carro e abra o **Ao vivo**.
 
-Depois da primeira instalação, o app avisa ao abrir quando há uma versão de teste nova (ou em
-**Conexão → Procurar atualização**): toque em **Atualizar** e confirme na janela do Android. Na primeira
+Depois da primeira instalação, o app avisa ao abrir quando há uma versão nova (ou em
+**Versão → Procurar agora**): toque em **Atualizar** e confirme na janela do Android. Na primeira
 vez, o Android pede para liberar "instalar apps desconhecidos" para o Rota.OBD.
+
+Quer receber cada mudança antes de virar versão estável? Ligue **Receber versões de teste** na aba Versão.
 
 ## Roteiro
 
-1. **Descoberta** (v0.1): mapear o que a Pajero 4M41 expõe no motor e no câmbio.
-2. **Garagem** (feito): perfil do carro (preenchido pelo VIN), abastecimentos, manutenções com lembrete por km
-   ou data, e consumo real tanque a tanque. Detecta o abastecimento pela subida do nível de combustível
-   e pergunta litros e valor.
-3. **Viagens e consumo**: gravação automática por viagem e consumo instantâneo calculado pelo volume
-   injetado, calibrado pelos abastecimentos.
+Feito: Descoberta, Garagem, gravação automática da viagem, consumo, painel flutuante e a versão 1.0 para
+outros carros. O que vem:
+
+1. **Perfis lidos de arquivo**: o app passa a ler `profiles/*.json`, e um carro novo deixa de exigir mudança no código.
+2. **Consumo calibrado pelos abastecimentos** de tanque cheio, em qualquer carro.
+3. **Restaurar a Garagem** a partir de um `.zip` exportado.
 4. **Sincronização**: ao chegar no Wi-Fi de casa, envia resumo para o **Home Assistant** por MQTT
    (sensores criados sozinhos) e as sessões brutas para uma pasta sincronizada.
-5. **Painel flutuante** por cima do Maps e do player: os valores e o status da gravação já aparecem; falta o controle de música.
+5. **Controle de música** no painel flutuante.
 
 ## Como ajudar com o seu carro
 
-Rode a descoberta e abra uma *issue* com o modelo, ano, motor e câmbio, anexando o relatório e o .zip.
+Rode a **Descoberta** e toque em **Enviar os dados deste carro ao projeto**: abre a issue
+[Novo carro](https://github.com/rotalabsco/rota-obd/issues/new?template=novo-carro.yml) já com o seu carro no
+título. Cole o relatório e conte o que funcionou. Nada sai do app sozinho, e o relatório vai sem o número de
+série do chassi. O `.zip` traz o chassi completo e a placa nas pastas `sessoes-completas/` e `garagem/`: para o
+perfil bastam `coleta/` e `descobertas/`.
+
 Com isso dá para começar um perfil em `profiles/`. Para achar o significado de cada byte, use
 **Explorar 21** enquanto acelera, liga o ar ou o motor esquenta, e anote quais bytes acompanham.
 

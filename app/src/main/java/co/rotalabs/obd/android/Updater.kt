@@ -37,12 +37,12 @@ class Updater(private val context: Context) {
     val installedName: String
         get() = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
 
-    suspend fun fetchLatest(): UpdateCheck.Release? = withContext(Dispatchers.IO) {
-        val conn = open(UpdateCheck.RELEASE_API)
+    suspend fun fetchLatest(channel: UpdateCheck.Channel): UpdateCheck.Release? = withContext(Dispatchers.IO) {
+        val conn = open(channel.api)
         conn.setRequestProperty("Accept", "application/vnd.github+json")
         try {
             if (conn.responseCode != 200) throw IllegalStateException("GitHub respondeu ${conn.responseCode}")
-            UpdateCheck.parse(conn.inputStream.bufferedReader().readText())
+            UpdateCheck.parse(conn.inputStream.bufferedReader().readText(), channel)
         } finally {
             conn.disconnect()
         }

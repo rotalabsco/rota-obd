@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,6 +44,7 @@ fun VersionScreen(vm: ObdViewModel) {
     val latest by vm.latestRelease.collectAsState()
     val lastCheck by vm.lastCheckAt.collectAsState()
     val installed = vm.installedBuild
+    val test by vm.testChannel.collectAsState()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenHeader("Versão", "Rota.OBD v${vm.installedVersion}") {
             SecondaryButton(
@@ -53,6 +56,22 @@ fun VersionScreen(vm: ObdViewModel) {
             Column(Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 StatusCard(vm, update, installed, latest)
                 RlCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Receber versões de teste", style = MaterialTheme.typography.titleMedium, color = Rl.text)
+                            Text(
+                                "Desligado, o app só avisa das versões estáveis. Ligado, avisa de cada mudança assim que ela é " +
+                                    "publicada: chega antes, mas pode ter defeito.",
+                                style = MaterialTheme.typography.bodySmall, color = Rl.text3,
+                            )
+                        }
+                        Switch(
+                            test, vm::setTestChannel,
+                            colors = SwitchDefaults.colors(checkedTrackColor = Rl.orange, checkedThumbColor = Rl.onAccent, uncheckedTrackColor = Rl.sunken),
+                        )
+                    }
+                }
+                RlCard(Modifier.fillMaxWidth()) {
                     Overline("Esta central")
                     Spacer(Modifier.height(8.dp))
                     Info("Instalada", "v${vm.installedVersion} (build $installed)")
@@ -60,6 +79,7 @@ fun VersionScreen(vm: ObdViewModel) {
                     Info("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                     Info("Aparelho", "${Build.MANUFACTURER} ${Build.MODEL}")
                     Info("Última busca", lastCheck?.let { fmt(it) } ?: "ainda não procurou")
+                    Info("Canal", if (test) "versões de teste" else "versões estáveis")
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "O app procura sozinho ao abrir, ao voltar para a tela (a cada 15 min, ou 2 min se a última busca falhou) " +
@@ -69,7 +89,7 @@ fun VersionScreen(vm: ObdViewModel) {
                 }
             }
             RlCard(Modifier.weight(1f).fillMaxHeight()) {
-                Overline(latest?.let { "O que mudou · build ${it.build}" } ?: "O que mudou")
+                Overline(latest?.let { "O que mudou · ${it.label}" } ?: "O que mudou")
                 Spacer(Modifier.height(10.dp))
                 val changes = UpdateCheck.changes(latest?.notes)
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -97,13 +117,13 @@ private fun StatusCard(vm: ObdViewModel, update: UpdateState, installed: Long, l
     val shown = if (quiet && newer != null) UpdateState.Available(newer) else update
     val (title, detail, tone) = when (val s = shown) {
         is UpdateState.Available -> Triple(
-            "Nova versão: build ${s.release.build}",
+            "Nova versão: ${s.release.label}",
             listOfNotNull("Você está na build $installed.", fmtIso(s.release.publishedAt)?.let { "Publicada em $it." }).joinToString(" "),
             Rl.accent,
         )
         is UpdateState.UpToDate -> Triple("Você está na versão mais nova", "Build $installed.", Rl.success)
         is UpdateState.Checking -> Triple("Procurando versão nova…", "Consultando o GitHub.", Rl.text2)
-        is UpdateState.Downloading -> Triple("Baixando a build ${s.release.build}", s.progress?.let { "${(it * 100).toInt()}%" } ?: "…", Rl.accent)
+        is UpdateState.Downloading -> Triple("Baixando ${s.release.label}", s.progress?.let { "${(it * 100).toInt()}%" } ?: "…", Rl.accent)
         is UpdateState.NeedsPermission -> Triple("Falta uma permissão", "Libere \"Instalar apps desconhecidos\" para o Rota.OBD e volte aqui.", Rl.warning)
         is UpdateState.Installing -> Triple("Confirme a instalação", "Na janela do Android.", Rl.accent)
         is UpdateState.Failed -> Triple("Não deu certo", s.message, Rl.danger)

@@ -19,6 +19,7 @@ import co.rotalabs.obd.android.FloatingPanel
 import co.rotalabs.obd.android.ObdService
 import co.rotalabs.obd.android.Updater
 import co.rotalabs.obd.core.UpdateCheck
+import co.rotalabs.obd.core.FuelModel
 import co.rotalabs.obd.core.AdapterInfo
 import co.rotalabs.obd.core.ByteLink
 import co.rotalabs.obd.core.Deadline
@@ -226,6 +227,19 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private val trip = FuelEstimate.Trip()
     private val smoother = FuelEstimate.Smoother()
 
+    /** Como o consumo é calculado neste carro (null = o carro não permite); refeito quando o carro ou os PIDs mudam. */
+    private val _fuelModel = MutableStateFlow<FuelModel?>(null)
+    val fuelModel: StateFlow<FuelModel?> = _fuelModel
+
+    private fun chooseFuelModel(supported: Collection<Int>): FuelModel? =
+        FuelModel.choose(_garage.value.vehicle, supported, if (profileActive()) FuelModel.DieselLoad() else null)
+
+    /** Leitura recente de um PID para a conta do consumo; os lentos (temperatura do ar, teor de etanol) valem por mais tempo. */
+    private fun fuelReading(readings: Map<Int, PanelItems.Reading>, now: Long): (Int) -> Double? = { pid ->
+        val maxAge = if (pid in SLOW_FUEL_PIDS) 120_000L else 10_000L
+        readings[pid]?.takeIf { now - it.atMillis <= maxAge }?.value
+    }
+
     /** Linha de base de eficiência da gravação da viagem em andamento (uma por gravação). */
     private var tripAcc: TripReport.Accumulator? = null
 
@@ -268,7 +282,19 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         },
     )
 
+    /** Na primeira abertura o app pergunta qual é o carro; some depois de responder ou de pular. */
+    private val _askCar = MutableStateFlow(!prefs.getBoolean(KEY_CAR_ASKED, false) && !PerfilMitsubishi.describe(_garage.value.vehicle).identified)
+    val askCar: StateFlow<Boolean> = _askCar
+
+    fun answerCar(v: Vehicle?) {
+        prefs.edit().putBoolean(KEY_CAR_ASKED, true).apply()
+        _askCar.value = false
+        v?.let { updateVehicle(it) }
+    }
+
     init {
+        // Carro com perfil instalado antes de o app perguntar qual é o carro: preenche pelo perfil.
+        PerfilMitsubishi.describe(_garage.value.vehicle).let { d -> if (d != _garage.value.vehicle) updateGarage { PerfilMitsubishi.describe(it.vehicle).let { v -> it.copy(vehicle = v) } } }
         // Lista salva por uma versão anterior: refaz os calculados (ex.: λ) sem esperar o Ao vivo ou a Descoberta.
         _liveAvailable.value.filter { it < 0x100 }.takeIf { it.isNotEmpty() }?.let { setLiveAvailable(it) }
         keepRunningInBackground()
@@ -277,7 +303,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** PIDs que o painel flutuante precisa, se ele estiver ligado. */
-    private fun panelPids(): List<Int> = if (_panelEnabled.value) PanelItems.pidsToRead(_panelItems.value) else emptyList()
+    private fun panelPids(): List<Int> = if (_panelEnabled.value) PanelItems.pidsToRead(_panelItems.value, _fuelModel.value) else emptyList()
 
     fun setAppVisible(visible: Boolean) {
         _appVisible.value = visible
@@ -321,20 +347,23 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         _pidReadings.value = readings
         val sample = tripAcc?.add(now, pid, value)
         // λ estimado na chegada do MAF, com carga e rotação recentes; no corte de injeção some.
-        if (pid == 0x10) {
+        val diesel = _fuelModel.value as? FuelModel.DieselLoad
+        if (pid == 0x10 && diesel != null) {
             fun recent(p: Int) = readings[p]?.takeIf { now - it.atMillis <= LAMBDA_PAIR_MS }?.value
-            val l = TripReport.lambda(value, recent(0x04), recent(0x0C))
+            val l = TripReport.lambda(value, recent(0x04), recent(0x0C), diesel.refMm3)
             _pidReadings.value = if (l != null) readings + (LiveSelection.LAMBDA to PanelItems.Reading(l, now)) else readings - LiveSelection.LAMBDA
         }
         // (o resto da função trata os PIDs do motor)
-        // A cada rotação lida, soma o consumo estimado da viagem com a carga e a velocidade mais recentes.
-        if (pid == 0x0C) {
-            val load = readings[0x04]?.takeIf { now - it.atMillis <= 10_000 }?.value
-            val speed = readings[0x0D]?.takeIf { now - it.atMillis <= 10_000 }?.value
-            if (load != null && speed != null) {
-                trip.add(load, value, speed, now)
+        // A cada rotação lida, soma o consumo da viagem com a vazão e a velocidade mais recentes.
+        val fuel = _fuelModel.value
+        if (pid == 0x0C && fuel != null) {
+            val read = fuelReading(readings, now)
+            val lph = fuel.litersPerHour(read)
+            val speed = read(0x0D)
+            if (lph != null && speed != null) {
+                trip.addFlow(lph, speed, now)
                 _tripAverage.value = trip.average()
-                smoother.add(load, value, speed, now)
+                smoother.addFlow(lph, speed, now, fuel.fuelCut(read))
                 _instantText.value = FuelEstimate.instantText(smoother.value(), smoother.fuelCut(), trip.average())
             }
         }
@@ -398,7 +427,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 }.toMutableMap()
                 // Consumo instantâneo suavizado, com ▲/▼ contra a média e ∞ no corte de injeção.
                 if (LiveSelection.CONSUMPTION in items && live.busy != null) _instantText.value?.let { profile[LiveSelection.CONSUMPTION] = it }
-                panel.update(status, recording, PanelItems.lines(items, readings, live.volts, System.currentTimeMillis(), _tripAverage.value, profile))
+                panel.update(status, recording, PanelItems.lines(items, readings, live.volts, System.currentTimeMillis(), _tripAverage.value, profile, _fuelModel.value))
             }
         }
     }
@@ -429,6 +458,10 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     val update: StateFlow<UpdateState> = _update
     val installedVersion: String get() = updater.installedName
 
+    private fun carFields(): Map<String, Any?> = with(_garage.value.vehicle) {
+        mapOf("make" to make, "model" to model, "year" to year, "engine" to engine, "fuel" to fuel, "displacementL" to displacementL, "transmission" to transmission)
+    }
+
     /** Versão do app e do aparelho, gravada em toda sessão, relatório e exportação: o que mudou pode ser só a versão. */
     private fun versionFields(): Map<String, Any?> = mapOf(
         "app_version" to updater.installedName,
@@ -439,6 +472,21 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun versionLabel(): String = "versão ${updater.installedName} (build ${updater.installedBuild})"
     private var downloaded: File? = null
+
+    /** Canal de teste: recebe cada mudança da main antes de virar versão estável. Desligado por padrão. */
+    private val _testChannel = MutableStateFlow(prefs.getBoolean(KEY_TEST_CHANNEL, false))
+    val testChannel: StateFlow<Boolean> = _testChannel
+    private fun channel() = if (_testChannel.value) UpdateCheck.Channel.TEST else UpdateCheck.Channel.STABLE
+
+    fun setTestChannel(on: Boolean) {
+        prefs.edit().putBoolean(KEY_TEST_CHANNEL, on).apply()
+        _testChannel.value = on
+        // A versão vista era do outro canal.
+        _latestRelease.value = null
+        val s = _update.value
+        if (s is UpdateState.Available || s is UpdateState.UpToDate || s is UpdateState.Failed) _update.value = UpdateState.Idle
+        checkUpdate(manual = true)
+    }
 
     /** Última versão vista no GitHub (para a aba Versão mostrar o que mudou) e quando se procurou. */
     private val _latestRelease = MutableStateFlow<UpdateCheck.Release?>(null)
@@ -484,14 +532,14 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         _update.value = UpdateState.Checking
         viewModelScope.launch {
             _update.value = try {
-                val release = updater.fetchLatest()
+                val release = updater.fetchLatest(channel())
                 lastCheckFailed = false
                 _lastCheckAt.value = System.currentTimeMillis()
                 _latestRelease.value = release
                 when {
-                    release == null -> if (manual) UpdateState.Failed("A versão de teste não tem APK publicado", null) else UpdateState.Idle
+                    release == null -> if (manual) UpdateState.Failed("A versão mais nova não tem APK publicado", null) else UpdateState.Idle
                     UpdateCheck.isNewer(release, updater.installedBuild) -> UpdateState.Available(release).also {
-                        log("Atualização disponível: build ${release.build} (instalado ${updater.installedBuild})")
+                        log("Atualização disponível: ${release.label} (instalado build ${updater.installedBuild})")
                     }
                     else -> UpdateState.UpToDate(updater.installedBuild)
                 }
@@ -580,6 +628,9 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         return sb.toString()
     }
 
+    /** Aviso da tela para o Registro. */
+    fun note(line: String) = log(line)
+
     private fun log(line: String) {
         synchronized(logBuffer) {
             logBuffer.addLast(clock() + " " + line)
@@ -634,7 +685,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(Date())
             val rec = NdjsonRecorder(File(sessionsDir, "sessao_$stamp.ndjson"))
             recorder = rec
-            rec.record("session", mapOf("device" to name, "link" to detail, "app" to "rota-obd") + versionFields())
+            // O carro informado pelo dono vai em cada sessão: é o que liga os dados a um modelo na hora de montar o perfil.
+            rec.record("session", mapOf("device" to name, "link" to detail, "app" to "rota-obd", "car" to carFields()) + versionFields())
             val e = Elm327(ElmExchanger(l), ObservingRecorder(rec, ::observeReading), ::log)
             elm = e
             val info = e.initialize()
@@ -889,7 +941,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.edit().putString(KEY_KNOWN_LIDS, found.entries.joinToString(";") { (m, l) -> m.id + ":" + l.joinToString(",") { "%02X".format(it) } }).apply()
             }
         }
-        val text = Discovery.textReport(adapterInfo, reports, versionLabel())
+        val text = Discovery.textReport(adapterInfo, reports, versionLabel(), _garage.value.vehicle.description)
         File(sessionsDir, reportName).writeText(text)
         _report.value = text
         _step.value = null
@@ -905,7 +957,9 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun setLiveAvailable(supported: List<Int>) {
-        val available = LiveSelection.order(LiveSelection.available(supported) + (if (profileActive()) PerfilMitsubishi.ids else emptyList()))
+        val fuel = chooseFuelModel(supported)
+        _fuelModel.value = fuel
+        val available = LiveSelection.order(LiveSelection.available(supported, fuel) + (if (profileActive()) PerfilMitsubishi.ids else emptyList()))
         // Na primeira vez que o perfil da Pajero aparece, marca câmbio e marcha mesmo em quem já tinha escolhido os dados.
         if (profileActive() && !prefs.getBoolean(KEY_PROFILE_OFFERED, false)) {
             LiveSelection.decode(prefs.getString(KEY_LIVE_SELECTION, null))?.let { saved ->
@@ -943,7 +997,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                         LiveSelection.LAMBDA -> _pidReadings.value[LiveSelection.LAMBDA]?.takeIf { System.currentTimeMillis() - it.atMillis <= 10_000 }?.value to d.unit
                         else -> null to d.unit
                     }
-                    val missing = d.needs.firstOrNull { raw[it]?.second == null }
+                    val missing = LiveSelection.needs(id, _fuelModel.value).orEmpty().firstOrNull { raw[it]?.second == null }
                     val cut = id == LiveSelection.CONSUMPTION && smoother.fuelCut()
                     LiveValue(
                         id, d.name, unit, value, if (value == null && missing != null) status(raw[missing]?.first, null) else null,
@@ -959,12 +1013,12 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // Rápidos a cada volta; lentos (temperaturas, nível) a cada 10 voltas.
-        val slow = setOf(0x05, 0x0F, 0x1F, 0x21, 0x2F, 0x30, 0x31, 0x33, 0x46, 0x5C, 0x63)
+        val slow = setOf(0x05, 0x0F, 0x1F, 0x21, 0x2F, 0x30, 0x31, 0x33, 0x46, 0x52, 0x5C, 0x63)
         var round = 0
         while (kotlin.coroutines.coroutineContext.isActive) {
             val selected = _liveSelection.value
             // O nível do tanque é lido mesmo desmarcado: alimenta a detecção de abastecimento.
-            val reads = LiveSelection.pidsToRead(selected) + panelPids().filter { it in supported } +
+            val reads = LiveSelection.pidsToRead(selected, _fuelModel.value) + panelPids().filter { it in supported } +
                 (if (FUEL_LEVEL_PID in supported) listOf(FUEL_LEVEL_PID) else emptyList())
             publish(selected)
             for (p in reads.distinct()) {
@@ -1080,7 +1134,9 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             val started = System.currentTimeMillis()
             _guidedRun.value = GuidedRun(step.id, started)
             val openEnded = action is GuidedCollection.Action.Watch && action.durationSec == null
-            tripAcc = if (openEnded) TripReport.Accumulator() else null
+            // O relatório de eficiência usa o modelo do diesel (carga × volume de referência): só nos carros com perfil.
+            val diesel = _fuelModel.value as? FuelModel.DieselLoad
+            tripAcc = if (openEnded && diesel != null) TripReport.Accumulator(diesel.refMm3) else null
             runCatching {
                 rec?.record(ExportLayout.MARKER_KIND, mapOf("event" to ExportLayout.EVENT_START, "step" to step.id, "title" to step.title) + versionFields())
             }
@@ -1174,7 +1230,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             val extra = if (a.durationSec != null) emptyList() else {
                 val have = a.reads.filter { it.service == 0x01 && it.module == Modules.ENGINE }.map { it.id }.toSet()
                 val supported = engineSupported
-                panelPids().filter { it !in have && (supported == null || it in supported) }
+                // O que o consumo deste carro precisa (vazão, MAF, coletor) também entra, mesmo fora da lista do passo.
+                (panelPids() + _fuelModel.value?.needs.orEmpty()).distinct().filter { it !in have && (supported == null || it in supported) }
                     .map { GuidedCollection.Read(Modules.ENGINE, 0x01, it) }
             }
             val rotated = if (rotation.isEmpty()) emptyList() else
@@ -1214,7 +1271,15 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Salva o formulário do carro sem desfazer o contador da central lido enquanto ele estava aberto. */
-    fun updateVehicle(v: Vehicle) = updateGarage { it.copy(vehicle = v.copy(ecuOdometerKm = it.vehicle.ecuOdometerKm)) }
+    fun updateVehicle(v: Vehicle) {
+        updateGarage { it.copy(vehicle = v.copy(ecuOdometerKm = it.vehicle.ecuOdometerKm)) }
+        refreshLiveAvailable()
+    }
+
+    /** Combustível, cilindrada ou calibração mudaram: o consumo pode passar a existir, sumir ou trocar de conta. */
+    private fun refreshLiveAvailable() {
+        (engineSupported ?: _liveAvailable.value.filter { it < 0x100 }).takeIf { it.isNotEmpty() }?.let { setLiveAvailable(it) }
+    }
     fun saveFuel(e: FuelEntry) = updateGarage { d -> d.copy(fuel = d.fuel.filterNot { it.id == e.id } + e) }
     fun deleteFuel(id: String) = updateGarage { d -> d.copy(fuel = d.fuel.filterNot { it.id == id }) }
     fun saveItem(i: MaintenanceItem) = updateGarage { d ->
@@ -1250,8 +1315,14 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         val vin = v.vin.ifBlank { info["VIN"].orEmpty() }
         val cal = v.calibration.ifBlank { info["Calibração"].orEmpty() }
         if (vin != v.vin || cal != v.calibration) {
-            updateGarage { it.copy(vehicle = it.vehicle.copy(vin = vin, calibration = cal)) }
+            updateGarage { it.copy(vehicle = PerfilMitsubishi.describe(it.vehicle.copy(vin = vin, calibration = cal))) }
             log("Carro identificado: chassi $vin, calibração $cal")
+            refreshLiveAvailable()
+        }
+        // Na primeira conexão o app ainda não sabe o que o motor informa: sem isso a gravação automática da viagem
+        // começaria sem consumo e com o Ao vivo vazio até alguém abrir o Ao vivo ou rodar a Descoberta.
+        if (engineSupported == null) {
+            e.supportedPids(Modules.ENGINE).takeIf { it.isNotEmpty() }?.let { engineSupported = it; setLiveAvailable(it) }
         }
         // Pajero: lê o contador de km da central a cada conexão, para o hodômetro da Garagem andar sozinho.
         if (PerfilMitsubishi.active(cal)) e.request(Modules.ENGINE, PerfilMitsubishi.REQ_2103, 1000, kind = "lid_watch")
@@ -1301,7 +1372,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                     put("${ExportLayout.stepFolder(step)}/${f.name}", lines.joinToString("\n", postfix = "\n").toByteArray())
                 }
             }
-            put("LEIA-ME.txt", ExportLayout.readme(markers, versionLabel()).toByteArray())
+            put("LEIA-ME.txt", ExportLayout.readme(markers, versionLabel(), _garage.value.vehicle.description).toByteArray())
         }
         return out
     }
@@ -1313,6 +1384,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         const val LABEL_GUIDED = "Coleta guiada"
         private const val KEY_PANEL = "painel_flutuante"
         private const val KEY_KNOWN_LIDS = "lids_conhecidos"
+        private const val KEY_TEST_CHANNEL = "canal_de_teste"
+        private const val KEY_CAR_ASKED = "carro_perguntado"
         private const val KEY_PROFILE_OFFERED = "perfil_mitsubishi_oferecido"
         private const val KEY_AUTO_TRIP = "gravar_viagem_sozinho"
         // O pedal entra junto: a fase da viagem (pé solto em D ou cruzeiro) é decidida a cada rotação.
@@ -1322,6 +1395,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val TRIP_REPORT_EVERY_MS = 2 * 60_000L
         /** O λ do Ao vivo cruza o MAF com carga e rotação lidas até esse tempo antes. */
         private const val LAMBDA_PAIR_MS = 3_000L
+        private val SLOW_FUEL_PIDS = setOf(FuelModel.PID_INTAKE_TEMP, FuelModel.PID_ETHANOL)
         private const val AUTO_TRIP_VOLTS = 13.0
         private const val KEY_PANEL_ITEMS = "painel_flutuante_itens"
         private const val KEY_PANEL_X = "painel_flutuante_x"

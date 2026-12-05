@@ -63,8 +63,9 @@ object ExportLayout {
     }
 
     /** Texto do LEIA-ME, com os passos encontrados nos marcadores. */
-    fun readme(markers: List<Marker>, appVersion: String? = null): String = buildString {
+    fun readme(markers: List<Marker>, appVersion: String? = null, car: String? = null): String = buildString {
         appendLine("Rota.OBD: dados exportados")
+        car?.takeIf { it.isNotBlank() }?.let { appendLine("Carro: $it") }
         appVersion?.let { appendLine("Exportado pelo app $it. Cada sessão e cada passo gravam a versão que estava instalada.") }
         appendLine()
         appendLine("coleta/              uma pasta por passo da Coleta guiada, com as leituras do passo")
@@ -73,6 +74,10 @@ object ExportLayout {
         appendLine("descobertas/         relatórios de Descobertas feitas fora da Coleta guiada")
         appendLine("sessoes-completas/   cada conexão com o adaptador, inteira, sem recorte")
         appendLine("garagem/             garagem e vencimentos")
+        appendLine()
+        appendLine("Antes de enviar a alguém: as sessões e a garagem trazem o chassi completo, a placa e os")
+        appendLine("abastecimentos. Para montar o perfil de um carro bastam as pastas coleta/ e descobertas/;")
+        appendLine("os relatórios em texto já saem sem o número de série do chassi.")
         appendLine()
         val ends = markers.filter { it.event == EVENT_END }
         if (ends.isEmpty()) {

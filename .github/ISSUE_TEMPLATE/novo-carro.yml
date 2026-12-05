@@ -1,0 +1,57 @@
+name: Novo carro
+description: Envie o que o Rota.OBD leu do seu carro para montarmos o perfil do modelo
+title: "Novo carro: "
+labels: ["perfil"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por ajudar. Com o relatório da Descoberta dá para saber o que o seu carro informa; com a
+        gravação de uma viagem dá para achar o significado dos dados do fabricante.
+
+        **Antes de anexar o .zip:** as pastas `sessoes-completas/` e `garagem/` trazem o chassi completo, a
+        placa e os seus abastecimentos. Para o perfil bastam `coleta/` e `descobertas/`. O relatório em
+        texto já sai sem o número de série do chassi.
+  - type: input
+    id: carro
+    attributes:
+      label: Carro
+      description: Marca, modelo, ano-modelo, motor, combustível e câmbio
+      placeholder: "Volkswagen Polo 2022, 1.0 TSI, flex, automático"
+    validations:
+      required: true
+  - type: input
+    id: adaptador
+    attributes:
+      label: Adaptador OBD
+      placeholder: "Vgate iCar Pro 2S (BLE)"
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do app
+      description: Aparece na aba Versão
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: relatorio
+    attributes:
+      label: Relatório da Descoberta
+      description: Em Descoberta → Compartilhar relatório, copie e cole aqui
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: consumo
+    attributes:
+      label: O consumo apareceu no Ao vivo?
+      options:
+        - Sim, e bate com o computador de bordo ou com o tanque
+        - Sim, mas diferente do real
+        - Não apareceu
+        - Não conferi
+  - type: textarea
+    id: observacoes
+    attributes:
+      label: O que funcionou e o que não funcionou
+      description: Conexão, Ao vivo, falhas, painel flutuante. Se o consumo ficou diferente, diga quanto o carro faz de verdade. Anexe aqui o .zip, se quiser.

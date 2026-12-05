@@ -15,10 +15,35 @@ gradle testDebugUnitTest   # testes do core (JVM, sem aparelho)
 gradle assembleDebug       # gera app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## Versões
+
+A versão fica em `gradle.properties` (`appVersion=1.0.0`) e o histórico em [`CHANGELOG.md`](../CHANGELOG.md).
+
+| Canal | Como sai | Nome da versão | APK | Onde |
+|---|---|---|---|---|
+| Teste | a cada push na `main` | `1.0.0-teste.N` | `rota-obd-debug.apk` (depuração) | release `latest`, pré-lançamento, recriada a cada build |
+| Estável | ao enviar a tag `vX.Y.Z` | `X.Y.Z` | `rota-obd.apk` (lançamento) | release `vX.Y.Z`, marcada como a mais recente |
+
+N é o número do build do GitHub Actions, usado também como `versionCode`: cresce nos dois canais, então
+dá para ir do teste para o estável e voltar sem desinstalar. Os dois APKs têm a mesma assinatura.
+
+O app procura atualização no canal estável (`releases/latest`). Quem liga **Receber versões de teste** na aba
+Versão passa a seguir a release `latest`. O site da RotaLabs aponta para
+`releases/latest/download/rota-obd.apk`, que sempre leva ao último estável.
+
+### Publicar uma versão estável
+
+1. Mude `appVersion` em `gradle.properties`.
+2. Abra a seção `## [X.Y.Z] - AAAA-MM-DD` no `CHANGELOG.md` com as mudanças em linhas `- ...` (elas viram as
+   notas da release e aparecem no app, em Versão → O que mudou).
+3. Faça o merge na `main` e envie a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+O workflow recusa a tag se ela for diferente do `appVersion` ou se o CHANGELOG não tiver a seção.
+
 ## APK automático pelo GitHub Actions
 
 O workflow está em [`.github/workflows/build.yml`](../.github/workflows/build.yml) e roda a cada push
-na `main` e em cada pull request.
+na `main`, em cada pull request e a cada tag `v*`.
 
 O que ele faz a cada push na `main`:
 1. Roda os testes e compila o APK de depuração.
@@ -30,6 +55,10 @@ próprio repositório. Confira em Settings → Actions → General se o Actions 
 permissão de workflow está em "Read and write".
 
 ### Chave de assinatura
+
+Hoje os dois canais usam a chave de depuração fixa (abaixo). Para trocar por uma chave própria, basta criar os
+segredos `KEYSTORE_B64` (o arquivo em base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`: o workflow e o
+`app/build.gradle.kts` já preferem a chave própria quando ela existe. Trocar a chave obriga todo mundo a desinstalar uma vez.
 
 O Android só instala uma versão nova por cima da antiga se as duas tiverem a mesma assinatura. Uma
 máquina nova do GitHub Actions cria uma chave de depuração nova a cada build, então o workflow lê a
@@ -46,7 +75,7 @@ máquina de desenvolvimento deixa a assinatura igual à do build local, mas o An
 
 ## Instalar na central
 
-1. Baixar `rota-obd-debug.apk` em Releases.
+1. Baixar `rota-obd.apk` do último release (ou `rota-obd-debug.apk`, a versão de teste).
 2. Copiar por pendrive ou baixar direto na central e abrir com o gerenciador de arquivos.
 3. Permitir instalação de fontes desconhecidas.
 
@@ -76,4 +105,4 @@ precisam caber nas duas.
 ## Prints das telas
 
 As imagens em [`prints/`](prints/) foram capturadas no emulador (1280×720, densidade 160) com o modo
-demonstração e dados de exemplo na Garagem. Ainda não há prints da central.
+demonstração e dados de exemplo na Garagem. `ao-vivo`, `falhas` e `qual-carro` são da versão 1.0.0; as outras, da 0.1. Ainda não há prints da central.

@@ -25,14 +25,20 @@ object FuelEstimate {
     /** Sem leitura por esse tempo, a próxima leitura começa uma viagem nova. */
     const val NEW_TRIP_AFTER_MS = 30 * 60_000L
 
-    fun litersPerHour(loadPct: Double, rpm: Double, refMm3: Double = DEFAULT_REF_MM3): Double =
-        (loadPct.coerceIn(0.0, 100.0) / 100.0) * refMm3 * CYLINDERS * (rpm.coerceAtLeast(0.0) / 2.0) * 60.0 / 1_000_000.0
+    fun litersPerHour(loadPct: Double, rpm: Double, refMm3: Double = DEFAULT_REF_MM3, cylinders: Int = CYLINDERS): Double =
+        (loadPct.coerceIn(0.0, 100.0) / 100.0) * refMm3 * cylinders * (rpm.coerceAtLeast(0.0) / 2.0) * 60.0 / 1_000_000.0
 
     /** km/L andando; null parado (aí vale o L/h). Limitado a 99,9: com o pé solto o consumo vai a zero. */
     fun kmPerLiter(speedKmh: Double, litersPerHour: Double): Double? {
         if (speedKmh < MOVING_KMH) return null
         if (litersPerHour <= 0.0) return 99.9
         return (speedKmh / litersPerHour).coerceAtMost(99.9)
+    }
+
+    /** Consumo para mostrar a partir da vazão (L/h): km/L andando, L/h parado. */
+    fun instant(litersPerHour: Double?, speedKmh: Double?): Pair<Double, String>? {
+        if (litersPerHour == null || speedKmh == null) return null
+        return kmPerLiter(speedKmh, litersPerHour)?.let { it to "km/L" } ?: (litersPerHour to "L/h")
     }
 
     /** Consumo para mostrar: km/L andando, L/h parado. */
@@ -49,23 +55,27 @@ object FuelEstimate {
     class Smoother(private val tauMs: Double = 3_000.0) {
         private var lph: Double? = null
         private var speed: Double? = null
-        private var load: Double? = null
+        private var cut = false
         private var lastMs: Long? = null
 
-        fun add(loadPct: Double, rpm: Double, speedKmh: Double, nowMs: Long) {
-            val l = litersPerHour(loadPct, rpm)
+        /** Com o modelo da carga (diesel da Pajero); os outros carros entram por [addFlow]. */
+        fun add(loadPct: Double, rpm: Double, speedKmh: Double, nowMs: Long) =
+            addFlow(litersPerHour(loadPct, rpm), speedKmh, nowMs, fuelCut = loadPct <= 0.0)
+
+        /** Uma leitura de vazão (L/h), venha de onde vier; veja [FuelModel]. */
+        fun addFlow(l: Double, speedKmh: Double, nowMs: Long, fuelCut: Boolean = false) {
             val prev = lastMs
             lastMs = nowMs
             val dt = if (prev == null) null else (nowMs - prev).toDouble()
             if (dt == null || dt <= 0 || dt > MAX_GAP_MS || lph == null) {
-                lph = l; speed = speedKmh; load = loadPct
+                lph = l; speed = speedKmh; cut = fuelCut
                 return
             }
             val a = dt / (tauMs + dt)
             lph = lph!! + a * (l - lph!!)
             speed = speed!! + a * (speedKmh - speed!!)
-            // A carga não é suavizada: o corte de injeção (pé solto) aparece na hora.
-            load = loadPct
+            // O corte de injeção (pé solto) não é suavizado: aparece na hora.
+            cut = fuelCut
         }
 
         /** km/L andando ou L/h parado; null antes da primeira leitura. */
@@ -76,7 +86,7 @@ object FuelEstimate {
         }
 
         /** Andando com a injeção cortada (carga 0): o carro não está gastando nada. */
-        fun fuelCut(): Boolean = (load ?: 1.0) <= 0.0 && (speed ?: 0.0) >= MOVING_KMH
+        fun fuelCut(): Boolean = cut && (speed ?: 0.0) >= MOVING_KMH
     }
 
     /** Texto do instantâneo: "∞" no corte de injeção; ▲/▼ comparando com a média da viagem. */
@@ -96,7 +106,10 @@ object FuelEstimate {
             private set
         private var lastMs: Long? = null
 
-        fun add(loadPct: Double, rpm: Double, speedKmh: Double, nowMs: Long) {
+        fun add(loadPct: Double, rpm: Double, speedKmh: Double, nowMs: Long) = addFlow(litersPerHour(loadPct, rpm), speedKmh, nowMs)
+
+        /** Soma a vazão (L/h) do intervalo desde a leitura anterior; veja [FuelModel]. */
+        fun addFlow(lph: Double, speedKmh: Double, nowMs: Long) {
             val prev = lastMs
             lastMs = nowMs
             if (prev == null) return
@@ -108,7 +121,7 @@ object FuelEstimate {
             }
             if (dt <= 0 || dt > MAX_GAP_MS) return
             val h = dt / 3_600_000.0
-            liters += litersPerHour(loadPct, rpm) * h
+            liters += lph.coerceAtLeast(0.0) * h
             km += speedKmh.coerceAtLeast(0.0) * h
         }
 

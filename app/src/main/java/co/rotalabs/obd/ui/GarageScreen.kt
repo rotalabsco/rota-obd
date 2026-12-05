@@ -55,6 +55,8 @@ import co.rotalabs.obd.core.MaintenanceItem
 import co.rotalabs.obd.core.MaintenanceRecord
 import co.rotalabs.obd.core.MaintenanceStatus
 import co.rotalabs.obd.core.Vehicle
+import co.rotalabs.obd.core.FuelModel
+import co.rotalabs.obd.core.Fuels
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +85,7 @@ fun GarageScreen(vm: ObdViewModel) {
     val v = data.vehicle
     val odo = Garage.currentOdometer(data)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ScreenHeader(listOfNotNull("Garagem", v.plate.ifBlank { null }, v.fuel.ifBlank { null }).joinToString(" · "), v.name) {
+        ScreenHeader(listOfNotNull("Garagem", v.plate.ifBlank { null }, v.description.ifBlank { null }).joinToString(" · "), v.name) {
             odo?.let {
                 Column(horizontalAlignment = Alignment.End) {
                     Text("${num(it, 0)} km", style = RlType.metric, fontSize = 24.sp, color = Rl.text)
@@ -96,7 +98,11 @@ fun GarageScreen(vm: ObdViewModel) {
         PillTabs(GarageTab.entries, tab, { it.label }, { tab = it })
         Box(Modifier.weight(1f)) {
             when (tab) {
-                GarageTab.CAR -> VehicleForm(data.vehicle, vm::updateVehicle)
+                GarageTab.CAR -> {
+                    val fuelModel by vm.fuelModel.collectAsState()
+                    val supported by vm.liveAvailable.collectAsState()
+                    VehicleForm(data.vehicle, FuelModel.status(data.vehicle, supported, fuelModel), vm::updateVehicle)
+                }
                 GarageTab.FUEL -> FuelSection(vm, data)
                 GarageTab.MAINT -> MaintenanceSection(vm, data)
                 GarageTab.DEADLINES -> DeadlinesSection(vm)
@@ -111,11 +117,58 @@ fun GarageScreen(vm: ObdViewModel) {
     }
 }
 
+/** Campos que dizem qual é o carro. Usados na primeira abertura do app e na Garagem. */
+data class CarDraft(
+    val make: String, val model: String, val year: String, val engine: String, val fuel: String, val tankFuel: String,
+    val displacement: String, val transmission: String,
+) {
+    constructor(v: Vehicle) : this(
+        v.make, v.model, v.year?.toString().orEmpty(), v.engine,
+        // Texto livre de versões antigas ("diesel") vira uma das opções.
+        Fuels.all.firstOrNull { Fuels.same(v.fuel, it) } ?: if (v.fuel.isBlank()) "" else Fuels.OTHER,
+        v.tankFuel, v.displacementL?.let { num(it, 1) }.orEmpty(), v.transmission,
+    )
+
+    fun applyTo(v: Vehicle): Vehicle = v.copy(
+        make = make.trim(), model = model.trim(), year = year.trim().toIntOrNull()?.takeIf { it in 1950..2100 }, engine = engine.trim(),
+        fuel = fuel, tankFuel = if (fuel == Fuels.FLEX) tankFuel else "",
+        displacementL = parseNumber(displacement)?.takeIf { it > 0.0 && it < 20.0 }, transmission = transmission,
+    )
+}
+
+val transmissions = listOf("Manual", "Automático")
+
 @Composable
-private fun VehicleForm(v: Vehicle, onSave: (Vehicle) -> Unit) {
+fun CarFields(d: CarDraft, onChange: (CarDraft) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(d.make, { onChange(d.copy(make = it)) }, label = { Text("Marca") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(d.model, { onChange(d.copy(model = it)) }, label = { Text("Modelo") }, singleLine = true, modifier = Modifier.weight(1.4f))
+            OutlinedTextField(
+                d.year, { onChange(d.copy(year = it.filter(Char::isDigit).take(4))) }, label = { Text("Ano") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(120.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(d.engine, { onChange(d.copy(engine = it)) }, label = { Text("Motor (ex.: 1.0 TSI)") }, singleLine = true, modifier = Modifier.weight(1.4f))
+            NumberField(d.displacement, { onChange(d.copy(displacement = it)) }, "Cilindrada (L)", Modifier.weight(1f))
+        }
+        Text("Combustível", style = MaterialTheme.typography.bodySmall, color = Rl.text3)
+        PillTabs(Fuels.all, d.fuel, { it }, { onChange(d.copy(fuel = it)) })
+        if (d.fuel == Fuels.FLEX) {
+            Text("No tanque agora (só importa se o carro não informar o teor de etanol)", style = MaterialTheme.typography.bodySmall, color = Rl.text3)
+            PillTabs(Fuels.inFlexTank, d.tankFuel, { it }, { onChange(d.copy(tankFuel = it)) })
+        }
+        Text("Câmbio", style = MaterialTheme.typography.bodySmall, color = Rl.text3)
+        PillTabs(transmissions, d.transmission, { it }, { onChange(d.copy(transmission = it)) })
+    }
+}
+
+@Composable
+private fun VehicleForm(v: Vehicle, consumptionStatus: String, onSave: (Vehicle) -> Unit) {
     var name by remember(v) { mutableStateOf(v.name) }
     var plate by remember(v) { mutableStateOf(v.plate) }
-    var fuel by remember(v) { mutableStateOf(v.fuel) }
+    var car by remember(v) { mutableStateOf(CarDraft(v)) }
     var tank by remember(v) { mutableStateOf(v.tankLiters?.let { num(it, 0) } ?: "") }
     var odo by remember(v) { mutableStateOf(v.initialOdometerKm?.let { num(it, 0) } ?: "") }
     var dash by remember(v) { mutableStateOf(v.dashboardOdometerKm?.let { num(it, 0) } ?: "") }
@@ -126,8 +179,9 @@ private fun VehicleForm(v: Vehicle, onSave: (Vehicle) -> Unit) {
             OutlinedTextField(name, { name = it }, label = { Text("Nome") }, modifier = Modifier.weight(1f))
             OutlinedTextField(plate, { plate = it.uppercase() }, label = { Text("Placa") }, modifier = Modifier.width(160.dp))
         }
+        CarFields(car) { car = it }
+        Text(consumptionStatus, style = MaterialTheme.typography.bodySmall, color = Rl.text2)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(fuel, { fuel = it }, label = { Text("Combustível") }, modifier = Modifier.weight(1f))
             NumberField(tank, { tank = it }, "Tanque (L)", Modifier.weight(1f))
             NumberField(odo, { odo = it }, "Hodômetro inicial (km)", Modifier.weight(1f))
         }
@@ -155,8 +209,8 @@ private fun VehicleForm(v: Vehicle, onSave: (Vehicle) -> Unit) {
         )
         PrimaryButton("Salvar", {
             onSave(
-                v.copy(
-                    name = name.ifBlank { "Meu carro" }, plate = plate.trim(), fuel = fuel.trim(),
+                car.applyTo(v).copy(
+                    name = name.ifBlank { "Meu carro" }, plate = plate.trim(),
                     tankLiters = parseNumber(tank), initialOdometerKm = parseNumber(odo),
                     odometerOffsetKm = v.ecuOdometerKm?.let { ecu -> parseNumber(dash)?.minus(ecu) },
                     vin = vin.trim(), calibration = cal.trim(),

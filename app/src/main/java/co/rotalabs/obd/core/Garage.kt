@@ -11,7 +11,19 @@ data class Vehicle(
     val vin: String = "",
     val calibration: String = "",
     val plate: String = "",
-    val fuel: String = "Diesel",
+    /** Um dos [Fuels]; vazio enquanto o dono não escolheu. Decide como o consumo é calculado ([FuelModel]). */
+    val fuel: String = "",
+    /** Carro flex sem sensor de etanol: o que está no tanque agora ([Fuels.inFlexTank]). */
+    val tankFuel: String = "",
+    val make: String = "",
+    val model: String = "",
+    val year: Int? = null,
+    /** Motor como o dono conhece: "1.0 TSI", "3.2 DI-D 4M41". */
+    val engine: String = "",
+    /** Cilindrada em litros; usada no consumo de carros sem sensor de fluxo de ar. */
+    val displacementL: Double? = null,
+    /** "Manual" ou "Automático". */
+    val transmission: String = "",
     val tankLiters: Double? = null,
     val initialOdometerKm: Double? = null,
     /**
@@ -22,6 +34,14 @@ data class Vehicle(
     /** Painel − contador da central, informado uma vez pelo dono. Com ele o hodômetro anda sozinho. */
     val odometerOffsetKm: Double? = null,
 ) {
+    /** O dono já disse qual é o carro (ou o perfil reconheceu). */
+    val identified: Boolean get() = make.isNotBlank() || model.isNotBlank()
+
+    /** "Mitsubishi Pajero Full 2014 · 3.2 DI-D 4M41 · Diesel · Automático", só com o que foi informado. */
+    val description: String
+        get() = listOf(listOfNotNull(make.ifBlank { null }, model.ifBlank { null }, year?.toString()).joinToString(" "), engine, fuel, transmission)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+
     /** Hodômetro do painel calculado pela central: contador + diferença. Null sem os dois. */
     val dashboardOdometerKm: Double?
         get() = if (ecuOdometerKm != null && odometerOffsetKm != null) ecuOdometerKm + odometerOffsetKm else null
@@ -211,6 +231,8 @@ object Garage {
             "vehicle" to with(d.vehicle) {
                 mapOf(
                     "name" to name, "vin" to vin, "calibration" to calibration, "plate" to plate, "fuel" to fuel,
+                    "tankFuel" to tankFuel, "make" to make, "model" to model, "year" to year, "engine" to engine,
+                    "displacementL" to displacementL, "transmission" to transmission,
                     "tankLiters" to tankLiters, "initialOdometerKm" to initialOdometerKm,
                     "ecuOdometerKm" to ecuOdometerKm, "odometerOffsetKm" to odometerOffsetKm,
                 )
@@ -249,7 +271,9 @@ object Garage {
         return GarageData(
             vehicle = Vehicle(
                 name = v.s("name").ifEmpty { "Meu carro" }, vin = v.s("vin"), calibration = v.s("calibration"),
-                plate = v.s("plate"), fuel = v.s("fuel").ifEmpty { "Diesel" },
+                plate = v.s("plate"), fuel = v.s("fuel"),
+                tankFuel = v.s("tankFuel"), make = v.s("make"), model = v.s("model"), year = v.l("year")?.toInt(),
+                engine = v.s("engine"), displacementL = v.d("displacementL"), transmission = v.s("transmission"),
                 tankLiters = v.d("tankLiters"), initialOdometerKm = v.d("initialOdometerKm"),
                 ecuOdometerKm = v.d("ecuOdometerKm"), odometerOffsetKm = v.d("odometerOffsetKm"),
             ),

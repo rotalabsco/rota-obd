@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import co.rotalabs.obd.core.PanelItems
 import co.rotalabs.obd.core.PerfilMitsubishi
+import co.rotalabs.obd.core.FuelModel
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Switch
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             RotaTheme {
                 Surface(Modifier.fillMaxSize(), color = Rl.bg) {
-                    App(vm, ::shareText, ::shareZip)
+                    App(vm, ::shareText, ::shareZip, ::openUrl)
                 }
             }
         }
@@ -129,6 +130,12 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, "Compartilhar relatório"))
     }
 
+    /** Abre um endereço no navegador; em central sem navegador, avisa no Registro em vez de fechar o app. */
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            .onFailure { vm.note("Não há navegador nesta central para abrir $url") }
+    }
+
     private fun shareZip() {
         val file = vm.exportZip()
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
@@ -152,7 +159,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> Unit) {
+private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> Unit, openUrl: (String) -> Unit) {
     val conn by vm.conn.collectAsState()
     var tab by remember { mutableStateOf(if (vm.conn.value is ConnState.Idle) Tab.CONNECT else Tab.LIVE) }
     var wasConnected by remember { mutableStateOf(conn is ConnState.Connected) }
@@ -163,6 +170,7 @@ private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> U
         wasConnected = now
     }
     RefuelDialog(vm)
+    CarQuestionDialog(vm)
     // Android 13+: sem esta permissão a notificação da leitura em segundo plano fica escondida.
     val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -177,7 +185,7 @@ private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> U
                 Tab.CONNECT -> ConnectScreen(vm)
                 Tab.GARAGE -> GarageScreen(vm)
                 Tab.GUIDED -> GuidedScreen(vm, shareZip, shareText)
-                Tab.DISCOVERY -> DiscoveryScreen(vm, shareText, shareZip)
+                Tab.DISCOVERY -> DiscoveryScreen(vm, shareText, shareZip, openUrl)
                 Tab.LIVE -> LiveScreen(vm) { tab = Tab.CONNECT }
                 Tab.DTC -> DtcScreen(vm)
                 Tab.LID -> LidScreen(vm)
@@ -326,6 +334,34 @@ private fun RailItem(label: String, icon: ImageVector, selected: Boolean, badge:
     }
 }
 
+// ---------- Qual é o seu carro ----------
+
+/** Na primeira abertura: o carro decide como o consumo é calculado e identifica os dados enviados para os perfis. */
+@Composable
+private fun CarQuestionDialog(vm: ObdViewModel) {
+    val ask by vm.askCar.collectAsState()
+    if (!ask) return
+    val garage by vm.garage.collectAsState()
+    var car by remember { mutableStateOf(CarDraft(garage.vehicle)) }
+    AlertDialog(
+        onDismissRequest = { },
+        containerColor = Rl.raised,
+        title = { Text("Qual é o seu carro?", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Com isso o app escolhe como calcular o consumo e identifica os dados que você exportar, para montarmos " +
+                        "o perfil do seu modelo. Nada é enviado sozinho. Dá para mudar depois em Garagem → Carro.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                CarFields(car) { car = it }
+            }
+        },
+        confirmButton = { PrimaryButton("Salvar", { vm.answerCar(car.applyTo(vm.garage.value.vehicle)) }, enabled = car.fuel.isNotBlank()) },
+        dismissButton = { GhostButton("Agora não", { vm.answerCar(null) }) },
+    )
+}
+
 // ---------- Abastecimento detectado ----------
 
 @Composable
@@ -360,7 +396,8 @@ private fun LiveScreen(vm: ObdViewModel, goConnect: () -> Unit) {
     val running = busy == "Ao vivo"
     val tripRunning = busy?.startsWith(ObdViewModel.LABEL_GUIDED) == true
     val connected = conn is ConnState.Connected
-    if (picking) LivePicker(available, selection, vm::setLiveSelected) { picking = false }
+    val fuelModel by vm.fuelModel.collectAsState()
+    if (picking) LivePicker(available, selection, fuelModel, vm::setLiveSelected) { picking = false }
     if (panelDialog) {
         AlertDialog(
             onDismissRequest = { panelDialog = false },
@@ -406,7 +443,7 @@ private fun LiveScreen(vm: ObdViewModel, goConnect: () -> Unit) {
         // Os primeiros da seleção ficam grandes; com a vazão (5E) marcada, o consumo ocupa o terceiro lugar.
         val heroPids = values.map { it.pid }.filter { it != LiveMetrics.PID_FUEL_RATE }.take(if (rate != null) 2 else 3)
         Row(Modifier.fillMaxWidth().weight(0.46f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            heroPids.forEach { pid -> LiveTile(byPid.getValue(pid), Modifier.weight(1f).fillMaxHeight(), hero = true) }
+            heroPids.forEach { pid -> LiveTile(byPid.getValue(pid), Modifier.weight(1f).fillMaxHeight(), fuelModel, hero = true) }
             if (rate != null) ConsumptionTile(speed, rate, Modifier.weight(1f).fillMaxHeight())
         }
         val rest = values.filter { it.pid !in heroPids && it.pid != LiveMetrics.PID_FUEL_RATE }
@@ -416,13 +453,13 @@ private fun LiveScreen(vm: ObdViewModel, goConnect: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(rest, key = { it.pid }) { v -> LiveTile(v, Modifier.height(124.dp)) }
+            items(rest, key = { it.pid }) { v -> LiveTile(v, Modifier.height(124.dp), fuelModel) }
         }
     }
 }
 
 @Composable
-private fun LiveTile(v: LiveValue, modifier: Modifier, hero: Boolean = false) {
+private fun LiveTile(v: LiveValue, modifier: Modifier, fuel: FuelModel?, hero: Boolean = false) {
     val level = LiveMetrics.level(v.pid, v.value)
     val limit = LiveMetrics.limits[v.pid]
     val caption = when {
@@ -430,7 +467,7 @@ private fun LiveTile(v: LiveValue, modifier: Modifier, hero: Boolean = false) {
         level == LiveMetrics.Level.DANGER && limit != null -> "Acima de ${Formato.leitura(limit.second, v.unit)} ${v.unit}"
         level == LiveMetrics.Level.WARNING && limit != null -> "Acima de ${Formato.leitura(limit.first, v.unit)} ${v.unit}"
         v.text == null && v.value == null -> "Aguardando leitura"
-        else -> LiveSelection.derived[v.pid]?.note ?: PerfilMitsubishi.note(v.pid) ?: "PID %02X".format(v.pid)
+        else -> LiveSelection.note(v.pid, fuel) ?: PerfilMitsubishi.note(v.pid) ?: "PID %02X".format(v.pid)
     }
     MetricTile(
         label = v.name,
@@ -445,7 +482,7 @@ private fun LiveTile(v: LiveValue, modifier: Modifier, hero: Boolean = false) {
 
 /** Lista para marcar o que aparece no Ao vivo. Vale na hora, mesmo com a leitura rodando. */
 @Composable
-private fun LivePicker(available: List<Int>, selection: List<Int>, onToggle: (Int, Boolean) -> Unit, onClose: () -> Unit) {
+private fun LivePicker(available: List<Int>, selection: List<Int>, fuel: FuelModel?, onToggle: (Int, Boolean) -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Rl.raised,
@@ -476,7 +513,7 @@ private fun LivePicker(available: List<Int>, selection: List<Int>, onToggle: (In
                             Spacer(Modifier.width(12.dp))
                             Text(LiveSelection.name(id), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Rl.text)
                             Text(
-                                LiveSelection.derived[id]?.note ?: "PID %02X".format(id),
+                                LiveSelection.note(id, fuel) ?: PerfilMitsubishi.note(id) ?: "PID %02X".format(id),
                                 style = RlType.mono, color = Rl.text3,
                             )
                         }
@@ -946,7 +983,7 @@ private fun VoltageBar(volts: Double?, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DiscoveryScreen(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> Unit) {
+private fun DiscoveryScreen(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> Unit, openUrl: (String) -> Unit) {
     val report by vm.report.collectAsState()
     val progress by vm.progress.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -973,7 +1010,8 @@ private fun DiscoveryScreen(vm: ObdViewModel, shareText: (String) -> Unit, share
                 RlCard(Modifier.fillMaxWidth()) {
                     Text(
                         "Lê, sem alterar nada no carro: módulos presentes, PIDs padrão, chassi e calibração, códigos de " +
-                            "falha e a varredura do serviço 21 (dados da Mitsubishi). Leva de 1 a 3 minutos com o motor ligado.",
+                            "falha e a varredura do serviço 21 (dados do fabricante; a Mitsubishi usa, outras marcas podem não responder). " +
+                            "Leva de 1 a 3 minutos com o motor ligado.",
                         style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -1024,6 +1062,12 @@ private fun DiscoveryScreen(vm: ObdViewModel, shareText: (String) -> Unit, share
                     SecondaryButton("Compartilhar relatório", { report?.let(shareText) }, Modifier.weight(1f), icon = RlIcons.share, enabled = report != null)
                     SecondaryButton("Exportar sessões (.zip)", shareZip, Modifier.weight(1f))
                 }
+                // Carro sem perfil: o dono abre a issue "novo carro" e anexa o relatório. Nada sai do app sozinho.
+                val garage by vm.garage.collectAsState()
+                GhostButton(
+                    "Enviar os dados deste carro ao projeto (abre o GitHub)",
+                    { openUrl(Discovery.newCarIssueUrl(garage.vehicle.description)) }, Modifier.fillMaxWidth(), enabled = report != null,
+                )
             }
             RlCard(Modifier.weight(1f).fillMaxHeight(), background = Rl.sunken) {
                 Overline("Relatório")

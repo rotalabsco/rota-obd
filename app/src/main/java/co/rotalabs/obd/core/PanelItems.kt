@@ -54,7 +54,7 @@ object PanelItems {
     }
 
     /** PIDs que o painel precisa (o turbo pede MAP e barométrica; a bateria não é PID). */
-    fun pidsToRead(selected: List<Int>): List<Int> = LiveSelection.pidsToRead(selected.filter { it != VOLTAGE })
+    fun pidsToRead(selected: List<Int>, fuel: FuelModel? = null): List<Int> = LiveSelection.pidsToRead(selected.filter { it != VOLTAGE }, fuel)
 
     /** Linhas do painel: rótulo e valor já formatado com unidade, ou "—" se não há leitura recente. */
     fun lines(
@@ -65,6 +65,8 @@ object PanelItems {
         tripAverage: Double? = null,
         /** Valores já formatados do perfil do serviço 21 (câmbio da Pajero). */
         profile: Map<Int, String> = emptyMap(),
+        /** Como o consumo é calculado neste carro; sem ele o consumo fica em "—". */
+        fuel: FuelModel? = null,
     ): List<Pair<String, String>> {
         fun fresh(pid: Int) = readings[pid]?.takeIf { nowMillis - it.atMillis <= STALE_MS }?.value
         return selected.map { id ->
@@ -72,7 +74,7 @@ object PanelItems {
             val (v, u) = when (id) {
                 VOLTAGE -> voltage to unit(id)
                 LiveSelection.BOOST -> LiveSelection.boostBar(fresh(0x0B), fresh(0x33)) to unit(id)
-                LiveSelection.CONSUMPTION -> FuelEstimate.instant(fresh(0x04), fresh(0x0C), fresh(0x0D)) ?: (null to unit(id))
+                LiveSelection.CONSUMPTION -> FuelEstimate.instant(fuel?.litersPerHour(::fresh), fresh(0x0D)) ?: (null to unit(id))
                 LiveSelection.TRIP_AVG -> tripAverage to unit(id)
                 else -> LiveSelection.shown(id, fresh(id)) to unit(id)
             }

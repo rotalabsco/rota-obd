@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -13,6 +14,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +41,7 @@ jobs:
       - name: Chave de assinatura fixa
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             mkdir -p ~/.android
@@ -43,7 +49,13 @@ jobs:
             echo "DEBUG_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
             echo "Usando a chave de depuração do segredo:"
             keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:'
-          else
+          fi
+          # Chave própria, se os segredos existirem: o build.gradle.kts prefere KEYSTORE_* à de depuração.
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rota-obd.keystore"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/rota-obd.keystore" >> "$GITHUB_ENV"
+            echo "Usando a chave própria do segredo KEYSTORE_B64."
+          elif [ -z "$DEBUG_KEYSTORE_B64" ]; then
             echo "::warning::Segredo DEBUG_KEYSTORE_B64 ausente: o APK sai com chave nova e não atualiza o instalado."
           fi
 
@@ -51,6 +63,44 @@ jobs:
         run: |
           set -o pipefail
           gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
+
+      # Tag vX.Y.Z: versão estável. Confere a tag com gradle.properties e o CHANGELOG antes de compilar.
+      - name: Conferir a versão da tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          no_gradle="$(sed -n 's/^appVersion=//p' gradle.properties)"
+          if [ "$versao" != "$no_gradle" ]; then
+            echo "::error::A tag é $versao, mas gradle.properties diz appVersion=$no_gradle."; exit 1
+          fi
+          # Notas da versão: a seção dela no CHANGELOG. As linhas "- ..." aparecem no app, na aba Versão.
+          awk -v v="$versao" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > notas-estavel.md
+          if ! grep -q '^- ' notas-estavel.md; then
+            echo "::error::O CHANGELOG.md não tem a seção [$versao] com as mudanças."; exit 1
+          fi
+          echo "VERSAO=$versao" >> "$GITHUB_ENV"
+
+      - name: APK estável
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ROTA_OBD_STABLE: 'true'
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleRelease 2>&1 | tee -a build.log
+          cp app/build/outputs/apk/release/app-release.apk rota-obd.apk
+          # Tem de ter a mesma assinatura da versão de teste, senão quem está nela não consegue atualizar.
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs rota-obd.apk | grep 'SHA-256'
+
+      - name: Publicar versão estável
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Nome fixo do APK: releases/latest/download/rota-obd.apk nunca quebra (o site da RotaLabs usa).
+          gh release create "$GITHUB_REF_NAME" rota-obd.apk \
+            --latest \
+            --title "Rota.OBD $VERSAO · build #${{ github.run_number }}" \
+            --notes-file notas-estavel.md
 
       - name: Preparar APK
         run: |

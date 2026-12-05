@@ -38,6 +38,16 @@ object PerfilMitsubishi {
 
     fun active(engineCalibration: String?): Boolean = engineCalibration?.trim() in engineCalibrations
 
+    /** Com a calibração conferida o carro é conhecido: preenche o que o dono ainda não informou. */
+    fun describe(v: Vehicle): Vehicle = if (!active(v.calibration)) v else v.copy(
+        make = v.make.ifBlank { "Mitsubishi" },
+        model = v.model.ifBlank { "Pajero Full" },
+        engine = v.engine.ifBlank { "3.2 DI-D 4M41" },
+        fuel = v.fuel.ifBlank { Fuels.DIESEL },
+        displacementL = v.displacementL ?: 3.2,
+        transmission = v.transmission.ifBlank { "Automático" },
+    )
+
     fun name(id: Int): String? = when (id) {
         ATF -> "Temp. do fluido do câmbio"
         GEAR -> "Marcha"
