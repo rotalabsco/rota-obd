@@ -71,6 +71,7 @@ fun VersionScreen(vm: ObdViewModel) {
                         )
                     }
                 }
+                ContributionCard(vm)
                 RlCard(Modifier.fillMaxWidth()) {
                     Overline("Esta central")
                     Spacer(Modifier.height(8.dp))

@@ -11,6 +11,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import co.rotalabs.obd.android.BleLink
+import co.rotalabs.obd.android.ContributionUploader
+import co.rotalabs.obd.core.Contribution
 import co.rotalabs.obd.android.ClassicLink
 import co.rotalabs.obd.android.DeviceScanner
 import co.rotalabs.obd.android.FoundDevice
@@ -64,6 +66,9 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -292,6 +297,191 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         v?.let { updateVehicle(it) }
     }
 
+    // ---------- Dados enviados à RotaLabs (só com o aceite da pessoa) ----------
+
+    /** Fila na área interna do app: não entra na exportação nem fica visível para outros apps. */
+    private val contributionQueue = Contribution.Queue(File(app.filesDir, "fila-de-envios"))
+    private val uploader = ContributionUploader()
+    private val sending = Mutex()
+    private var lastReports: List<Discovery.ModuleReport>? = null
+    @Volatile private var tripSamples: Contribution.TripSamples? = null
+    /** Modo demonstração: as leituras são inventadas e nunca são enviadas. */
+    private var simulated = false
+    private var tripStartedAt = 0L
+
+    private val _consent = MutableStateFlow(
+        Contribution.Consent(
+            prefs.getBoolean(KEY_SEND_BASIC, false), prefs.getBoolean(KEY_SEND_TRIPS, false),
+            prefs.getInt(KEY_CONSENT_TERM, 0), prefs.getString(KEY_CONSENT_DATE, null).orEmpty(),
+        ),
+    )
+    val consent: StateFlow<Contribution.Consent> = _consent
+
+    /** Pergunta uma vez. Se o termo mudar, pergunta de novo só a quem tinha aceitado (até lá, nada é enviado). */
+    private val _askConsent = MutableStateFlow(
+        prefs.getInt(KEY_CONSENT_ASKED, 0).let { asked -> asked == 0 || (asked < Contribution.TERM && _consent.value.basic) },
+    )
+    val askConsent: StateFlow<Boolean> = _askConsent
+
+    private val _sendStatus = MutableStateFlow<String?>(null)
+    val sendStatus: StateFlow<String?> = _sendStatus
+    private val _sendQueued = MutableStateFlow(contributionQueue.pending().size)
+    val sendQueued: StateFlow<Int> = _sendQueued
+    private val _lastSentAt = MutableStateFlow(prefs.getLong(KEY_LAST_SENT, 0L).takeIf { it > 0 })
+    val lastSentAt: StateFlow<Long?> = _lastSentAt
+
+    private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+
+    private fun savedIdentity(): Contribution.Identity? {
+        val installation = prefs.getString(KEY_INSTALLATION, null) ?: return null
+        val secret = prefs.getString(KEY_SECRET, null) ?: return null
+        return Contribution.Identity(installation, secret)
+    }
+
+    /** Número da instalação e segredo de apagar: sorteados aqui, na primeira vez que são necessários. */
+    private fun identity(): Contribution.Identity = savedIdentity() ?: run {
+        val secret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val flags = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        Contribution.Identity(java.util.UUID.randomUUID().toString(), android.util.Base64.encodeToString(secret, flags)).also {
+            prefs.edit().putString(KEY_INSTALLATION, it.installation).putString(KEY_SECRET, it.secret).apply()
+        }
+    }
+
+    private fun appInfo() = Contribution.App(updater.installedName, updater.installedBuild, Build.VERSION.RELEASE.orEmpty(), "${Build.MANUFACTURER} ${Build.MODEL}")
+
+    /** Guarda a escolha. Desligar um interruptor também tira da fila o que ainda não tinha saído. */
+    fun setConsent(basic: Boolean, trips: Boolean) {
+        val was = _consent.value
+        val next = Contribution.Consent(
+            basic = basic, trips = basic && trips, term = Contribution.TERM,
+            acceptedOn = if (!basic) "" else if (was.sendsBasic) was.acceptedOn else today(),
+        )
+        prefs.edit()
+            .putBoolean(KEY_SEND_BASIC, next.basic).putBoolean(KEY_SEND_TRIPS, next.trips)
+            .putInt(KEY_CONSENT_TERM, next.term).putString(KEY_CONSENT_DATE, next.acceptedOn)
+            .putInt(KEY_CONSENT_ASKED, Contribution.TERM).apply()
+        _consent.value = next
+        _askConsent.value = false
+        if (!next.sendsBasic) contributionQueue.clear() else if (!next.sendsTrips) contributionQueue.clear(Contribution.TYPE_TRIP)
+        if (!next.sendsTrips) tripSamples = null
+        _sendQueued.value = contributionQueue.pending().size
+        if (next != was) {
+            _sendStatus.value = null
+            log(
+                when {
+                    next.sendsTrips -> "Envio à RotaLabs: dados do carro e viagens"
+                    next.sendsBasic -> "Envio à RotaLabs: só os dados do carro"
+                    else -> "Envio à RotaLabs: desligado"
+                },
+            )
+        }
+        flushContributions()
+    }
+
+    private fun nextBasic(consent: Contribution.Consent): Map<String, Any> = Contribution.basic(
+        identity(), consent, today(), appInfo(), adapterInfo, _garage.value.vehicle, _fuelModel.value,
+        _tripAverage.value, Garage.fuelSummary(_garage.value.fuel).averageKmPerLiter, lastReports.orEmpty(),
+    )
+
+    /** O envio de dados básicos como sairia agora, em texto. As leituras entram depois de uma Descoberta. */
+    fun contributionPreview(): String {
+        val c = _consent.value.takeIf { it.sendsBasic } ?: Contribution.Consent(true, false, Contribution.TERM, today())
+        return Contribution.readable(nextBasic(c))
+    }
+
+    val hasDiscoveryToSend: Boolean get() = lastReports != null
+
+    /** Depois de uma Descoberta completa. No máximo dois por dia (a coleta guiada faz uma a frio e outra a quente). */
+    private fun queueBasic() {
+        val consent = _consent.value
+        if (!consent.sendsBasic || lastReports.isNullOrEmpty()) return
+        if (simulated) {
+            log("Modo demonstração: os dados não são enviados")
+            return
+        }
+        val day = today()
+        val count = if (prefs.getString(KEY_BASIC_DAY, null) == day) prefs.getInt(KEY_BASIC_COUNT, 0) else 0
+        if (count >= 2) return
+        if (contributionQueue.add(Contribution.TYPE_BASIC, Contribution.json(nextBasic(consent)), System.currentTimeMillis())) {
+            prefs.edit().putString(KEY_BASIC_DAY, day).putInt(KEY_BASIC_COUNT, count + 1).apply()
+            log("Dados do carro na fila de envio")
+        }
+        flushContributions()
+    }
+
+    /** Depois de uma viagem gravada de pelo menos 10 minutos. No máximo uma por dia. */
+    private fun queueTrip(samples: Contribution.TripSamples, durationS: Long) {
+        val consent = _consent.value
+        val day = today()
+        if (!consent.sendsTrips || durationS < Contribution.MIN_TRIP_S || prefs.getString(KEY_TRIP_DAY, null) == day) return
+        val tripId = ByteArray(8).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        val id = identity()
+        val app = appInfo()
+        val adapter = adapterInfo
+        val vehicle = _garage.value.vehicle
+        // Montar e comprimir uma viagem longa leva um instante: fora da thread da tela.
+        viewModelScope.launch(Dispatchers.IO) {
+            val parts = Contribution.trip(id, consent, day, app, adapter, vehicle, samples, durationS, tripId)
+            if (parts.isEmpty()) return@launch
+            val now = System.currentTimeMillis()
+            parts.forEachIndexed { i, part -> contributionQueue.add(Contribution.TYPE_TRIP, Contribution.json(part), now + i) }
+            prefs.edit().putString(KEY_TRIP_DAY, day).apply()
+            log("Viagem na fila de envio (${samples.size} leituras, ${parts.size} parte${if (parts.size > 1) "s" else ""})")
+            // A pessoa pode ter desligado as viagens enquanto a fila era montada.
+            if (!_consent.value.sendsTrips) contributionQueue.clear(Contribution.TYPE_TRIP)
+            flushContributions()
+        }
+    }
+
+    /** Manda o que estiver na fila, um de cada vez. Sem internet, fica para a próxima. */
+    private fun flushContributions() {
+        _sendQueued.value = contributionQueue.pending().size
+        if (!_consent.value.sendsBasic || _sendQueued.value == 0) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!sending.tryLock()) return@launch
+            try {
+                for (file in contributionQueue.pending()) {
+                    if (!_consent.value.sendsBasic) break
+                    when (Contribution.outcome(uploader.send(file))) {
+                        Contribution.Outcome.SENT -> {
+                            file.delete()
+                            val now = System.currentTimeMillis()
+                            prefs.edit().putLong(KEY_LAST_SENT, now).apply()
+                            _lastSentAt.value = now
+                        }
+                        Contribution.Outcome.DROP -> file.delete()
+                        Contribution.Outcome.RETRY -> break
+                    }
+                }
+            } finally {
+                sending.unlock()
+                _sendQueued.value = contributionQueue.pending().size
+            }
+        }
+    }
+
+    /** "Apagar o que já enviei": desliga os envios, esvazia a fila e pede ao servidor para apagar tudo desta instalação. */
+    fun deleteContributions() {
+        setConsent(false, false)
+        _sendStatus.value = "Apagando…"
+        viewModelScope.launch {
+            val id = savedIdentity()
+            // Espera um envio em andamento terminar, para ele não chegar depois do pedido de apagar.
+            val code = if (id == null) 404 else sending.withLock { withContext(Dispatchers.IO) { uploader.delete(id) } }
+            _sendStatus.value = when (code) {
+                200, 404 -> {
+                    // Instalação nova se a pessoa voltar a enviar: nada liga os envios futuros aos apagados.
+                    prefs.edit().remove(KEY_INSTALLATION).remove(KEY_SECRET).remove(KEY_LAST_SENT).apply()
+                    _lastSentAt.value = null
+                    if (code == 200) "Apagado do servidor. Os envios ficaram desligados." else "Não havia nada seu no servidor. Os envios ficaram desligados."
+                }
+                null -> "Os envios foram desligados, mas não deu para falar com o servidor (sem internet?). Toque de novo para apagar o que já foi enviado."
+                else -> "Os envios foram desligados, mas o servidor recusou o pedido (código $code). Tente de novo mais tarde."
+            }
+            log("Apagar dados enviados: ${code ?: "sem resposta"}")
+        }
+    }
+
     init {
         // Carro com perfil instalado antes de o app perguntar qual é o carro: preenche pelo perfil.
         PerfilMitsubishi.describe(_garage.value.vehicle).let { d -> if (d != _garage.value.vehicle) updateGarage { PerfilMitsubishi.describe(it.vehicle).let { v -> it.copy(vehicle = v) } } }
@@ -323,6 +513,18 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Guarda o último valor de cada PID do motor, lido pelo Ao vivo ou pela Coleta guiada. */
     private fun observeReading(kind: String, fields: Map<String, Any?>) {
+        // Viagem com envio aceito: guarda a leitura com o tempo contado do começo da viagem (sem data nem hora).
+        tripSamples?.let { samples ->
+            val mod = fields["mod"] as? String
+            val req = fields["req"] as? String
+            if (mod != null && req != null && fields["status"] == "ok") {
+                val t = System.currentTimeMillis() - tripStartedAt
+                when (kind) {
+                    "pid" -> (fields["value"] as? Double)?.let { samples.addValue(t, mod, req, it) }
+                    "lid_watch" -> (fields["resp"] as? String)?.let { samples.addHex(t, mod, req, it) }
+                }
+            }
+        }
         // Câmbio da Pajero (serviço 21): guarda a última resposta do 21 08 e do 21 02, venha de onde vier.
         if ((kind == "lid_watch" || kind == "lid_sweep") && fields["status"] == "ok") {
             val req = fields["req"] as? String
@@ -500,11 +702,13 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Depois das declarações acima: o Kotlin inicializa na ordem do arquivo.
         checkUpdate(manual = false)
+        flushContributions()
         // O app pode ficar horas vivo (gravação em segundo plano): procura de novo de hora em hora.
         viewModelScope.launch {
             while (true) {
                 delay(60 * 60_000L)
                 checkUpdate(manual = false)
+                flushContributions()
             }
         }
     }
@@ -600,6 +804,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     /** Ao voltar das configurações, segue a instalação se a permissão foi dada. */
     fun onResume() {
         checkUpdateIfStale()
+        flushContributions()
         val s = _update.value
         if (s is UpdateState.NeedsPermission && updater.canInstall()) installUpdate()
         // Voltou do instalador sem instalar (cancelou): oferece de novo.
@@ -668,6 +873,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         disconnectInternal()
         val name = found?.name ?: "Simulador"
         if (!silent) _conn.value = ConnState.Connecting(name)
+        simulated = found == null
         return try {
             val (l, detail) = when {
                 found == null -> SimulatedLink() to "modo demonstração"
@@ -930,6 +1136,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             _step.value = step
             log(step)
         }.run(sweepService21 = sweep21, knownLids = if (fast) knownLids() else null)
+        lastReports = reports
         engineSupported = reports.firstOrNull { it.module == Modules.ENGINE }?.supportedPids
         engineSupported?.let { setLiveAvailable(it) }
         _lidsFound.value = reports.associate { r ->
@@ -945,6 +1152,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         File(sessionsDir, reportName).writeText(text)
         _report.value = text
         _step.value = null
+        // Só a Descoberta completa vai para o envio: a rápida relê apenas o que já se conhece.
+        if (sweep21 && !fast) queueBasic()
     }
 
     /** Marca ou desmarca um dado do Ao vivo; vale na hora, inclusive com a leitura em andamento. */
@@ -1137,6 +1346,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             // O relatório de eficiência usa o modelo do diesel (carga × volume de referência): só nos carros com perfil.
             val diesel = _fuelModel.value as? FuelModel.DieselLoad
             tripAcc = if (openEnded && diesel != null) TripReport.Accumulator(diesel.refMm3) else null
+            tripStartedAt = started
+            tripSamples = if (openEnded && _consent.value.sendsTrips && !simulated) Contribution.TripSamples() else null
             runCatching {
                 rec?.record(ExportLayout.MARKER_KIND, mapOf("event" to ExportLayout.EVENT_START, "step" to step.id, "title" to step.title) + versionFields())
             }
@@ -1160,6 +1371,9 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                     tripAcc?.let { writeTripReport(it, started, step.id) }
                 }
                 tripAcc = null
+                val samples = tripSamples
+                tripSamples = null
+                if (openEnded && samples != null) runCatching { queueTrip(samples, (System.currentTimeMillis() - started) / 1000) }
                 runCatching {
                     rec?.record(ExportLayout.MARKER_KIND, mapOf("event" to ExportLayout.EVENT_END, "step" to step.id, "status" to status))
                 }
@@ -1388,6 +1602,17 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_KNOWN_LIDS = "lids_conhecidos"
         private const val KEY_TEST_CHANNEL = "canal_de_teste"
         private const val KEY_CAR_ASKED = "carro_perguntado"
+        private const val KEY_SEND_BASIC = "envio_basico"
+        private const val KEY_SEND_TRIPS = "envio_viagens"
+        private const val KEY_CONSENT_TERM = "envio_termo"
+        private const val KEY_CONSENT_DATE = "envio_aceito_em"
+        private const val KEY_CONSENT_ASKED = "envio_perguntado_termo"
+        private const val KEY_INSTALLATION = "envio_instalacao"
+        private const val KEY_SECRET = "envio_segredo"
+        private const val KEY_LAST_SENT = "envio_ultimo"
+        private const val KEY_BASIC_DAY = "envio_basico_dia"
+        private const val KEY_BASIC_COUNT = "envio_basico_no_dia"
+        private const val KEY_TRIP_DAY = "envio_viagem_dia"
         private const val KEY_PROFILE_OFFERED = "perfil_mitsubishi_oferecido"
         private const val KEY_AUTO_TRIP = "gravar_viagem_sozinho"
         // O pedal entra junto: a fase da viagem (pé solto em D ou cruzeiro) é decidida a cada rotação.
