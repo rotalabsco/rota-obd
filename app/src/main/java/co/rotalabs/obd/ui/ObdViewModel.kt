@@ -1241,7 +1241,9 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             // PID padrão que o motor não informa não é pedido: cada um custaria uma espera por volta em outro carro.
             val supportedNow = engineSupported
             // Lista vazia (motor não respondeu ao 0100) conta como desconhecida: lê tudo, como antes.
-            val all = a.reads.filter { it.service != 0x01 || supportedNow.isNullOrEmpty() || it.id in supportedNow } + extra + rotated
+            // Na viagem (gravada sozinha em qualquer carro), os LIDs fixos do câmbio da Pajero só vão para quem os conhece.
+            val wanted = if (a.durationSec == null) GuidedCollection.tripReads(a.reads, profileActive(), knownLids()) else a.reads
+            val all = wanted.filter { it.service != 0x01 || supportedNow.isNullOrEmpty() || it.id in supportedNow } + extra + rotated
             val core = if (a.durationSec == null) all.filter { it.service == 0x01 && it.id in FAST_PIDS } else emptyList()
             val seq = if (core.isEmpty()) all else (all - core.toSet()).chunked(3).flatMap { core + it }.ifEmpty { core }
             for ((i, r) in seq.withIndex()) {

@@ -33,6 +33,8 @@ conta de consumo que serve para ele.
 - O relatório em texto sai sem o número de série do chassi (os 6 últimos caracteres). O `.zip` continua com o chassi completo, e o LEIA-ME avisa.
 - O combustível na Garagem virou escolha (gasolina, etanol, flex, diesel, outro) em vez de texto livre.
 - A versão instalável passa a ser um build de lançamento, com o nome `rota-obd.apk`.
+- A gravação da viagem só pede os dados do câmbio da Pajero ao carro que os conhece. Antes, pedia a qualquer carro, a cada volta.
+- Os dados que o motor informa são lidos já na conexão: a primeira viagem gravada sozinha não fica mais sem consumo e com o Ao vivo vazio.
 
 ### Limites conhecidos
 
@@ -61,6 +63,7 @@ conta de consumo que serve para ele.
 
 ### Novo
 
+- **Consumo estimado em km/L** pela carga e rotação, aba Versão e pressões em bar.
 - **Câmbio da Pajero**: temperatura do fluido (alerta a 100 °C, sério a 115 °C) e marcha engatada, no Ao vivo, no painel e na gravação da viagem.
 - **Gravação automática da viagem**: começa sozinha com o adaptador conectado e o motor ligado.
 - **Consumo instantâneo suavizado**, com ▲/▼ contra a média da viagem e ∞ no corte de injeção.
@@ -93,7 +96,6 @@ Primeiro teste no carro e primeira viagem (151 km).
 - **Coleta guiada** passo a passo e exportação organizada por categoria; a versão do app fica gravada em sessões, relatórios e exportação.
 - **Leitura e gravação em segundo plano**.
 - **Painel flutuante** por cima do Maps, com os valores escolhidos e o status da gravação.
-- **Consumo estimado em km/L** pela carga e rotação, aba Versão e pressões em bar.
 
 ### Corrigido
 

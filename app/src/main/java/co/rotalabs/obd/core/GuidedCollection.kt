@@ -52,6 +52,14 @@ object GuidedCollection {
 
     private val E = Modules.ENGINE
     private val T = Modules.TRANSMISSION
+    /**
+     * Leituras fixas da gravação da viagem que valem para este carro. Os identificadores do serviço 21 são do
+     * fabricante: só são pedidos no carro com perfil ([profile]) ou se já responderam numa Descoberta ([known]).
+     * Em outro carro, cada um custaria uma espera por volta e mandaria ao câmbio um pedido que ele não conhece.
+     */
+    fun tripReads(reads: List<Read>, profile: Boolean, known: Map<Module, List<Int>>?): List<Read> =
+        reads.filter { it.service != 0x21 || profile || it.id in known?.get(it.module).orEmpty() }
+
     private fun lid(m: Module, id: Int) = Read(m, 0x21, id)
     private fun pid(id: Int) = Read(E, 0x01, id)
 
