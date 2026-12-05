@@ -123,3 +123,38 @@ O relatório em texto sai sem o número de série do chassi (os 6 últimos carac
 `sessoes-completas/` e `garagem/` trazem o chassi completo, a placa e os abastecimentos; o `LEIA-ME.txt` avisa.
 
 Nada é apagado automaticamente: os arquivos ficam na central até o app ser desinstalado.
+
+## Envio à RotaLabs (opcional)
+
+Só existe para quem aceitou em "Ajudar com o seu carro" (primeira abertura ou Versão → Dados enviados).
+O formato é montado em `core/Contribution.kt` e conferido pelo servidor em `workers/obd-coleta/src/esquema.ts`,
+no repositório do site. Os dois lados têm a mesma lista de campos; `ContributionTest` grava exemplos em
+`app/build/exemplos-coleta/`, que são copiados para `workers/obd-coleta/test/fixtures/` e validados lá.
+Mudou o formato: muda nos dois, e sobe `Contribution.TERM` se mudar o que a pessoa aceitou enviar.
+
+| Campo | O que é |
+| --- | --- |
+| `v`, `tipo` | versão do formato (1) e `basico` ou `viagem` |
+| `instalacao`, `segredoHash` | número sorteado no aparelho e o hash do segredo que permite apagar |
+| `termo`, `aceitoEm`, `enviadoEm` | versão do termo aceito e as datas (só o dia) |
+| `app`, `adaptador` | versão do app, Android, aparelho; versão do chip e protocolo do adaptador |
+| `carro` | marca, modelo, ano, motor, combustível, cilindrada, câmbio, calibração, nome da central, `chassi11` |
+| `consumo` (básico) | modo de cálculo, média estimada e média do tanque |
+| `modulos` (básico) | por módulo: PIDs suportados, leituras, códigos de falha, respostas do serviço 21 |
+| `viagem` (viagem) | `id`, `parte`, `partes`, `duracaoS` e `series`: por pedido, `t` (ms desde o começo) e `v` (valor) ou `h` (resposta crua) |
+
+Nunca entram: placa, chassi completo, nome do carro, abastecimentos, manutenções, vencimentos, o hodômetro
+digitado na Garagem, nome ou endereço do adaptador, data e hora das leituras. Uma resposta crua que repita o
+chassi sai com o número de série trocado por `*` (o chassi conhecido pelo app e qualquer sequência de 17 bytes
+com formato de chassi).
+
+Atenção: as respostas cruas do fabricante (serviços 21 e 22) vão como a central respondeu. Elas podem trazer
+contadores internos, como o contador de km da central do motor da Pajero (`21 03`). A política de privacidade
+cita essas respostas; ao mapear um carro novo, se aparecer ali algo que identifique a pessoa, o pedido sai da lista.
+
+- **Quando:** o básico depois de cada Descoberta completa (até 2 por dia); a viagem ao fim de uma gravação
+  de 10 minutos ou mais (1 por dia), em partes de até 10.000 leituras. O modo demonstração não envia.
+- **Fila:** `files/fila-de-envios/` na área interna do app (não entra no `.zip`), até 20 MB, já em gzip.
+  Sem internet, limite do dia ou servidor fora do ar: tenta de novo depois. Qualquer outra recusa descarta o envio.
+- **Apagar:** `DELETE /v1/instalacoes/{instalacao}` com o segredo. Depois disso o app sorteia outra instalação
+  se a pessoa voltar a aceitar.

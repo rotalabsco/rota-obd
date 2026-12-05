@@ -88,11 +88,18 @@ outros carros. O que vem:
 
 ## Como ajudar com o seu carro
 
-Rode a **Descoberta** e toque em **Enviar os dados deste carro ao projeto**: abre a issue
-[Novo carro](https://github.com/rotalabsco/rota-obd/issues/new?template=novo-carro.yml) já com o seu carro no
-título. Cole o relatório e conte o que funcionou. Nada sai do app sozinho, e o relatório vai sem o número de
-série do chassi. O `.zip` traz o chassi completo e a placa nas pastas `sessoes-completas/` e `garagem/`: para o
-perfil bastam `coleta/` e `descobertas/`.
+Há dois jeitos, e nenhum acontece sem você pedir:
+
+1. **Envio pelo app (opcional, desligado por padrão).** Na primeira abertura, ou em **Versão → Dados enviados**,
+   ligue "Enviar os dados básicos do carro" e, se quiser, "Enviar também as viagens". O app manda à RotaLabs o que
+   a Descoberta leu, sem placa, sem o número de série do chassi e sem localização. Dá para ver o próximo envio e
+   apagar tudo o que já foi enviado. Detalhes na [política de privacidade](https://rotalabs.co/br/labs/rota-obd/privacidade)
+   e em [formato dos dados](docs/formato-dos-dados.md#envio-à-rotalabs-opcional).
+2. **Issue no GitHub.** Rode a **Descoberta** e toque em **Enviar os dados deste carro ao projeto**: abre a issue
+   [Novo carro](https://github.com/rotalabsco/rota-obd/issues/new?template=novo-carro.yml) já com o seu carro no
+   título. Cole o relatório e conte o que funcionou. O relatório vai sem o número de série do chassi. O `.zip` traz
+   o chassi completo e a placa nas pastas `sessoes-completas/` e `garagem/`: para o perfil bastam `coleta/` e
+   `descobertas/`.
 
 Com isso dá para começar um perfil em `profiles/`. Para achar o significado de cada byte, use
 **Explorar 21** enquanto acelera, liga o ar ou o motor esquenta, e anote quais bytes acompanham.

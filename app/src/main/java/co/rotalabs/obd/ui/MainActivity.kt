@@ -170,7 +170,7 @@ private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> U
         wasConnected = now
     }
     RefuelDialog(vm)
-    CarQuestionDialog(vm)
+    FirstRunTour(vm)
     // Android 13+: sem esta permissão a notificação da leitura em segundo plano fica escondida.
     val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -336,22 +336,75 @@ private fun RailItem(label: String, icon: ImageVector, selected: Boolean, badge:
 
 // ---------- Qual é o seu carro ----------
 
-/** Na primeira abertura: o carro decide como o consumo é calculado e identifica os dados enviados para os perfis. */
+/**
+ * Primeira abertura, em três telas: o que o app faz, qual é o carro e se a pessoa quer enviar dados.
+ * Quem já usava o app (já respondeu o carro) vê só a última, uma vez.
+ */
+@Composable
+private fun FirstRunTour(vm: ObdViewModel) {
+    val askCar by vm.askCar.collectAsState()
+    val askConsent by vm.askConsent.collectAsState()
+    val firstRun = remember { vm.askCar.value }
+    var welcomed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    when {
+        askCar && !welcomed -> WelcomeDialog { welcomed = true }
+        askCar -> CarQuestionDialog(vm)
+        askConsent -> ConsentDialog(vm, step = if (firstRun) "3 de 3" else null)
+    }
+}
+
+@Composable
+private fun WelcomeDialog(onNext: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { },
+        containerColor = Rl.raised,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Overline("1 de 3")
+                Text("Bem-vindo ao Rota.OBD", style = MaterialTheme.typography.headlineSmall)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "O app lê o que o seu carro informa pela tomada OBD2: dados ao vivo, consumo, códigos de falha. Na Garagem " +
+                        "você guarda abastecimentos, manutenções e vencimentos.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                Text(
+                    "Ele só lê. A única coisa que escreve no carro é a limpeza de falhas, e só quando você pede. Tudo fica " +
+                        "neste aparelho; nada é enviado sem você aceitar.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                Text(
+                    "Você precisa de um adaptador ELM327 Bluetooth. Antes de conectar, duas perguntas rápidas.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+            }
+        },
+        confirmButton = { PrimaryButton("Começar", onNext) },
+    )
+}
+
+/** O carro decide como o consumo é calculado e identifica os dados exportados ou enviados para os perfis. */
 @Composable
 private fun CarQuestionDialog(vm: ObdViewModel) {
-    val ask by vm.askCar.collectAsState()
-    if (!ask) return
     val garage by vm.garage.collectAsState()
     var car by remember { mutableStateOf(CarDraft(garage.vehicle)) }
     AlertDialog(
         onDismissRequest = { },
         containerColor = Rl.raised,
-        title = { Text("Qual é o seu carro?", style = MaterialTheme.typography.headlineSmall) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Overline("2 de 3")
+                Text("Qual é o seu carro?", style = MaterialTheme.typography.headlineSmall)
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Com isso o app escolhe como calcular o consumo e identifica os dados que você exportar, para montarmos " +
-                        "o perfil do seu modelo. Nada é enviado sozinho. Dá para mudar depois em Garagem → Carro.",
+                        "o perfil do seu modelo. Dá para mudar depois em Garagem → Carro.",
                     style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
                 )
                 CarFields(car) { car = it }

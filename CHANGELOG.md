@@ -7,6 +7,31 @@ As versões seguem `maior.menor.correção`. Entre uma versão e outra, cada mud
 Como ler: **Novo** é recurso que não existia, **Mudou** é comportamento diferente do anterior,
 **Corrigido** é defeito, **Descoberto** é o que aprendemos lendo o carro.
 
+## [1.0.1] - 2026-12-05
+
+O app passa a poder enviar os dados do carro à RotaLabs, para montarmos perfis de outros modelos.
+Só envia quem aceita: vem desligado.
+
+### Novo
+
+- **Ajudar com o seu carro.** Dois interruptores, desligados por padrão: enviar os dados básicos do carro (depois de cada Descoberta completa) e enviar também as viagens gravadas. Sem conta, nome ou e-mail: o envio leva um número sorteado no aparelho.
+- **Primeira abertura em três telas:** o que o app faz, qual é o seu carro e o pedido de envio. Quem já usava o app vê só a última, uma vez.
+- **Versão → Dados enviados.** Os mesmos interruptores, "Ver o próximo envio" (mostra exatamente o que sai) e "Apagar o que já enviei" (apaga do servidor na hora e desliga os envios).
+- **Fila de envio.** Sem internet na central, o envio espera no aparelho (até 20 MB) e sai quando houver conexão.
+- Política de privacidade do envio em `rotalabs.co/br/labs/rota-obd/privacidade`.
+
+### O que é enviado e o que nunca é
+
+- **Dados básicos:** marca, modelo, ano, motor, combustível, cilindrada e câmbio informados; calibração e nome da central; os 11 primeiros caracteres do chassi (fabricante, modelo e ano, sem o número de série); o que a Descoberta leu (PIDs, leituras, códigos de falha, respostas do serviço 21); o modo e as médias de consumo; versão do app, do Android, do aparelho e do adaptador.
+- **Viagens:** as leituras da gravação, com o tempo contado do começo da viagem. Sem data, hora ou localização. Só viagens de 10 minutos ou mais, no máximo uma por dia.
+- **Nunca:** placa, chassi completo, abastecimentos, manutenções, vencimentos, localização, nome ou endereço do adaptador. Se a central repete o chassi dentro de uma resposta do fabricante, o número de série é apagado antes do envio.
+- Fica guardado por 12 meses e depois é apagado sozinho.
+- O modo demonstração não envia nada.
+
+### Mudou
+
+- O texto da pergunta "Qual é o seu carro?" não diz mais "nada é enviado sozinho": agora a escolha é feita na tela seguinte.
+
 ## [1.0.0] - 2026-12-05
 
 Primeira versão estável. O app deixa de ser só da Pajero: pergunta qual é o carro e escolhe a
