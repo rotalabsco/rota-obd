@@ -9,6 +9,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuidedCollectionTest {
+    @Test
+    fun viagemSoPedeOServico21AQuemConhece() {
+        val trip = (GuidedCollection.step("viagem")!!.action as GuidedCollection.Action.Watch).reads
+        val lids = trip.filter { it.service == 0x21 }
+        org.junit.Assert.assertTrue("o passo tem os LIDs do câmbio da Pajero", lids.isNotEmpty())
+        // Carro sem perfil e sem Descoberta: só PIDs padrão.
+        val outro = GuidedCollection.tripReads(trip, profile = false, known = null)
+        org.junit.Assert.assertTrue(outro.none { it.service == 0x21 })
+        org.junit.Assert.assertEquals(trip.filter { it.service == 0x01 }, outro)
+        // Pajero: tudo.
+        org.junit.Assert.assertEquals(trip, GuidedCollection.tripReads(trip, profile = true, known = null))
+        // Outro carro em que um desses LIDs respondeu na Descoberta: só esse.
+        val um = lids.first()
+        val conhecido = GuidedCollection.tripReads(trip, profile = false, known = mapOf(um.module to listOf(um.id)))
+        org.junit.Assert.assertEquals(listOf(um), conhecido.filter { it.service == 0x21 })
+    }
+
     private val cues = listOf(Cue(0, "P"), Cue(10, "R"), Cue(20, "N"))
 
     @Test

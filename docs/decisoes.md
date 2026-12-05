@@ -24,9 +24,9 @@ Registro curto das escolhas feitas e do motivo, para quem continuar o projeto.
 | 18 | Telas com pesos e grades adaptáveis, sem tamanho fixo de 1280×720 | A densidade da central é desconhecida: em 240 dpi, 1280×720 px viram 853×480 dp |
 | 19 | A conta de consumo depende do carro (`core/FuelModel.kt`); sem conta que sirva, o consumo não aparece | A conta da Pajero (122 mm³, 4 cilindros, diesel) aparecia em qualquer carro e dava número errado sem aviso. Vale a decisão 6 |
 | 20 | O app pergunta qual é o carro na primeira abertura e grava a resposta em toda sessão | Combustível e cilindrada escolhem a conta de consumo; marca, modelo e motor identificam os dados enviados para os perfis |
-| 21 | Dados para os perfis são enviados pelo dono (issue "Novo carro" + relatório), nunca sozinhos | Envio automático exige servidor, consentimento e política de dados (LGPD); o chassi é dado pessoal. Fica para depois, se houver volume |
+| 21 | Na 1.0, dados para os perfis são enviados pelo dono (issue "Novo carro" + relatório), nunca sozinhos. **Em aberto:** coleta automática com consentimento | Envio automático exige servidor, consentimento e política de dados (LGPD); o chassi é dado pessoal. O fundador cogitou a coleta; falta decidir |
 | 22 | Dois canais de atualização: estável (tag `vX.Y.Z`, padrão) e teste (cada push na main) | Quem instala pelo site não deve receber cada mudança em desenvolvimento |
-| 23 | Versão estável é build de lançamento assinado com a mesma chave do build de teste | Não é depurável e roda mais leve; a mesma assinatura deixa trocar de canal sem desinstalar |
+| 23 | Versão estável é build de lançamento, com a mesma assinatura do build de teste. **Em aberto:** continuar na chave de depuração ou criar uma própria antes da 1.0.0 | Não é depurável e roda mais leve; a mesma assinatura deixa trocar de canal sem desinstalar. Trocar de chave depois de divulgar obriga todos a desinstalar |
 
 ## Próximos passos combinados
 
