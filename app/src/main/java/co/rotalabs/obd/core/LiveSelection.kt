@@ -15,15 +15,16 @@ object LiveSelection {
     const val CONSUMPTION = 0x101
     const val TRIP_AVG = 0x102
 
-    /** Lambda estimado pelo MAF e pelo diesel do modelo de consumo; veja [TripReport.lambda]. */
+    /** Lambda estimado pelo MAF e pelo diesel do modelo de consumo; veja [TripReport.lambda]. Só com [FuelModel.DieselLoad]. */
     const val LAMBDA = 0x103
 
     data class Derived(val id: Int, val name: String, val unit: String, val needs: List<Int>, val note: String)
 
     val derived: Map<Int, Derived> = listOf(
         Derived(BOOST, "Pressão do turbo", "bar", listOf(0x0B, 0x33), "MAP − barométrica"),
-        Derived(CONSUMPTION, "Consumo", "km/L", listOf(0x04, 0x0C, 0x0D), "estimado pela carga e rotação"),
-        Derived(TRIP_AVG, "Média da viagem", "km/L", listOf(0x04, 0x0C, 0x0D), "estimada desde a partida"),
+        // O que o consumo precisa ler depende do carro: veja [needs] e [FuelModel].
+        Derived(CONSUMPTION, "Consumo", "km/L", listOf(0x0C, 0x0D), "estimado"),
+        Derived(TRIP_AVG, "Média da viagem", "km/L", listOf(0x0C, 0x0D), "estimada desde a partida"),
         Derived(LAMBDA, "Lambda estimado", "λ", listOf(0x10, 0x04, 0x0C), "ar do MAF ÷ diesel estimado; sem sonda"),
     ).associateBy { it.id }
 
@@ -43,10 +44,27 @@ object LiveSelection {
     fun shown(id: Int, value: Double?): Double? =
         if (derived[id] == null && ObdPids.defs[id]?.unit == "kPa") value?.div(100.0) else value
 
-    /** Tudo o que este carro permite mostrar, na ordem de exibição. */
-    fun available(supported: Collection<Int>): List<Int> {
+    /** PIDs que um valor calculado precisa neste carro; null se o carro não permite calculá-lo. */
+    fun needs(id: Int, fuel: FuelModel?): List<Int>? {
+        val base = derived[id]?.needs ?: return null
+        return when (id) {
+            CONSUMPTION, TRIP_AVG -> fuel?.let { (base + it.needs).distinct() }
+            // λ estimado só faz sentido no diesel com o volume de referência conhecido.
+            LAMBDA -> if (fuel is FuelModel.DieselLoad) base else null
+            else -> base
+        }
+    }
+
+    /** Explicação curta do valor calculado (embaixo do número no Ao vivo e na lista de escolha). */
+    fun note(id: Int, fuel: FuelModel?): String? = when (id) {
+        CONSUMPTION -> fuel?.note ?: derived[id]?.note
+        else -> derived[id]?.note
+    }
+
+    /** Tudo o que este carro permite mostrar, na ordem de exibição. Sem [fuel], sem consumo. */
+    fun available(supported: Collection<Int>, fuel: FuelModel? = null): List<Int> {
         val readable = supported.filter { it in ObdPids.defs }.toSet()
-        val calc = derived.values.filter { d -> d.needs.all { it in readable } }.map { it.id }
+        val calc = derived.keys.filter { id -> needs(id, fuel)?.all { it in readable } == true }
         return order(readable + calc)
     }
 
@@ -61,9 +79,9 @@ object LiveSelection {
         if (saved == null) available else available.filter { it in saved }
 
     /** PIDs a pedir ao motor para mostrar a seleção. */
-    fun pidsToRead(selected: List<Int>): List<Int> =
+    fun pidsToRead(selected: List<Int>, fuel: FuelModel? = null): List<Int> =
         // Ids do perfil do serviço 21 (0x110+) não são PIDs do modo 01.
-        selected.flatMap { derived[it]?.needs ?: if (it < 0x100) listOf(it) else emptyList() }.distinct()
+        selected.flatMap { if (it in derived) needs(it, fuel).orEmpty() else if (it < 0x100) listOf(it) else emptyList() }.distinct()
 
     /** Pressão do turbo em bar (relativa à atmosfera). */
     fun boostBar(mapKpa: Double?, baroKpa: Double?): Double? =

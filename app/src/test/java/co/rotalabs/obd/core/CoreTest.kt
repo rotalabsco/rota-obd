@@ -109,6 +109,23 @@ class CoreTest {
         assertNull("sem número de build", UpdateCheck.parse("""{"name":"Versão de teste","assets":[]}"""))
         assertNull("sem APK", UpdateCheck.parse("""{"name":"Versão de teste #8","assets":[]}"""))
         assertNull("só https", UpdateCheck.parse(json.replace("https://github.com/rotalabsco", "http://github.com/rotalabsco")))
+        assertNull("a versão de teste não tem o APK do canal estável", UpdateCheck.parse(json, UpdateCheck.Channel.STABLE))
+        assertEquals("build 7", r.label)
+    }
+
+    @Test
+    fun readsStableRelease() {
+        // Formato de GET /repos/rotalabsco/rota-obd/releases/latest (campos usados).
+        val json = """{"tag_name":"v1.0.0","name":"Rota.OBD 1.0.0 · build #31","published_at":"2026-12-05T15:10:00Z","body":"- Qual é o seu carro\n- Consumo por tipo de carro","assets":[
+            {"name":"rota-obd.apk","size":9000000,"browser_download_url":"https://github.com/rotalabsco/rota-obd/releases/download/v1.0.0/rota-obd.apk"}]}"""
+        val r = UpdateCheck.parse(json, UpdateCheck.Channel.STABLE)!!
+        assertEquals(31, r.build)
+        assertEquals("1.0.0", r.version)
+        assertEquals("v1.0.0 (build 31)", r.label)
+        assertEquals(2, UpdateCheck.changes(r.notes).size)
+        assertEquals(listOf("Qual é o seu carro? Na primeira abertura"), UpdateCheck.changes("### Novo\n\n- **Qual é o seu carro?** Na primeira abertura\n  1. item"))
+        assertTrue(UpdateCheck.isNewer(r, 30))
+        assertNull(UpdateCheck.parse(json, UpdateCheck.Channel.TEST))
     }
 
     @Test

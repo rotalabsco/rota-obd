@@ -22,6 +22,11 @@ Registro curto das escolhas feitas e do motivo, para quem continuar o projeto.
 | 16 | Nome Rota.OBD, pacote `co.rotalabs.obd`, parte da RotaLabs (Labs) | Projeto aberto da RotaLabs, para uso próprio e da comunidade |
 | 17 | Visual pelo RotaLabs DS (escuro), com tokens em `ui/theme` e sem biblioteca de ícones | Mesma marca dos outros projetos; ícones Lucide redesenhados como caminhos para não adicionar dependência |
 | 18 | Telas com pesos e grades adaptáveis, sem tamanho fixo de 1280×720 | A densidade da central é desconhecida: em 240 dpi, 1280×720 px viram 853×480 dp |
+| 19 | A conta de consumo depende do carro (`core/FuelModel.kt`); sem conta que sirva, o consumo não aparece | A conta da Pajero (122 mm³, 4 cilindros, diesel) aparecia em qualquer carro e dava número errado sem aviso. Vale a decisão 6 |
+| 20 | O app pergunta qual é o carro na primeira abertura e grava a resposta em toda sessão | Combustível e cilindrada escolhem a conta de consumo; marca, modelo e motor identificam os dados enviados para os perfis |
+| 21 | Dados para os perfis são enviados pelo dono (issue "Novo carro" + relatório), nunca sozinhos | Envio automático exige servidor, consentimento e política de dados (LGPD); o chassi é dado pessoal. Fica para depois, se houver volume |
+| 22 | Dois canais de atualização: estável (tag `vX.Y.Z`, padrão) e teste (cada push na main) | Quem instala pelo site não deve receber cada mudança em desenvolvimento |
+| 23 | Versão estável é build de lançamento assinado com a mesma chave do build de teste | Não é depurável e roda mais leve; a mesma assinatura deixa trocar de canal sem desinstalar |
 
 ## Próximos passos combinados
 
@@ -31,3 +36,7 @@ Registro curto das escolhas feitas e do motivo, para quem continuar o projeto.
 4. Sincronização com o Home Assistant.
 5. Rodada de visual: feita (RotaLabs DS, ícones, hierarquia no Ao vivo, números no formato brasileiro, alertas). Falta medir a densidade real da central.
 6. Importar o histórico do Carango, se ele exportar arquivo.
+7. Ler os perfis de `profiles/*.json` no app (hoje o da Pajero está em `core/PerfilMitsubishi.kt`).
+8. Corrigir a estimativa de consumo pelos abastecimentos de tanque cheio, em qualquer carro.
+9. Restaurar a Garagem a partir de um `.zip` exportado.
+10. Conferir as contas de consumo de gasolina, etanol e flex num carro de verdade.

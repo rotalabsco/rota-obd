@@ -38,6 +38,7 @@ object ObdPids {
         PidDef(0x49, "Pedal do acelerador D", "%") { a(it) * 100 / 255 },
         PidDef(0x4A, "Pedal do acelerador E", "%") { a(it) * 100 / 255 },
         PidDef(0x4C, "Borboleta comandada", "%") { a(it) * 100 / 255 },
+        PidDef(0x52, "Etanol no combustível", "%") { a(it) * 100 / 255 },
         PidDef(0x5C, "Temp. do óleo", "°C") { a(it) - 40 },
         PidDef(0x5E, "Consumo de combustível", "L/h") { ab(it) / 20 },
         PidDef(0x61, "Torque solicitado", "%") { a(it) - 125 },

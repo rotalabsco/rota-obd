@@ -28,7 +28,17 @@ class LiveMetricsTest {
         // PIDs que a Pajero 4M41 informou no primeiro teste.
         val pajero = listOf(0x01, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x1C, 0x1F, 0x21, 0x23, 0x2C,
             0x2D, 0x30, 0x31, 0x33, 0x3C, 0x42, 0x45, 0x49, 0x4A, 0x4C, 0x4D, 0x4E)
-        val available = LiveSelection.available(pajero)
+        val available = LiveSelection.available(pajero, FuelModel.DieselLoad())
+        // Sem um caminho de consumo para o carro, consumo, média e λ não aparecem.
+        val semConsumo = LiveSelection.available(pajero)
+        assertTrue(LiveSelection.CONSUMPTION !in semConsumo && LiveSelection.TRIP_AVG !in semConsumo && LiveSelection.LAMBDA !in semConsumo)
+        assertTrue(LiveSelection.BOOST in semConsumo)
+        assertTrue(LiveSelection.LAMBDA in available)
+        // O consumo pede o que o caminho do carro usa: carga no diesel da Pajero, MAF na gasolina.
+        assertEquals(listOf(0x0C, 0x0D, 0x04), LiveSelection.pidsToRead(listOf(LiveSelection.CONSUMPTION), FuelModel.DieselLoad()))
+        val gasolina = FuelModel.Maf(FuelModel.Mixture.Fixed(FuelModel.AIR_PER_LITER_GASOLINE))
+        assertEquals(listOf(0x0C, 0x0D, 0x10), LiveSelection.pidsToRead(listOf(LiveSelection.CONSUMPTION), gasolina))
+        assertTrue("λ estimado é só do diesel", LiveSelection.LAMBDA !in LiveSelection.available(pajero, gasolina))
         assertEquals(
             listOf(0x0D, 0x0C, LiveSelection.BOOST, LiveSelection.CONSUMPTION, LiveSelection.TRIP_AVG, 0x05, 0x23),
             available.take(7),

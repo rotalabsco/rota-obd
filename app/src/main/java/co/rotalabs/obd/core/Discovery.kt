@@ -96,16 +96,18 @@ class Discovery(
 
     companion object {
         /** Relatório em texto para colar numa conversa, issue ou fórum. */
-        fun textReport(adapter: AdapterInfo?, reports: List<ModuleReport>, appVersion: String? = null): String = buildString {
+        fun textReport(adapter: AdapterInfo?, reports: List<ModuleReport>, appVersion: String? = null, car: String? = null): String = buildString {
             appendLine("# Rota.OBD — relatório de descoberta")
             appVersion?.let { appendLine("App: $it") }
+            car?.takeIf { it.isNotBlank() }?.let { appendLine("Carro: $it") }
             adapter?.let {
                 appendLine("Adaptador: ${it.version} | tensão ${it.voltage} | protocolo ${it.protocol}")
             }
             for (r in reports) {
                 appendLine()
                 appendLine("## ${r.module.name} (${r.module.id})")
-                r.info.forEach { (k, v) -> appendLine("- $k: $v") }
+                // O relatório é feito para colar em issue ou fórum: o número de série do chassi não vai junto.
+                r.info.forEach { (k, v) -> appendLine("- $k: ${if (k == "VIN") maskVin(v) else v}") }
                 appendLine("- PIDs padrão suportados (${r.supportedPids.size}): " +
                     r.supportedPids.joinToString(" ") { "%02X".format(it) })
                 for ((pid, value) in r.pidValues) {
@@ -136,6 +138,21 @@ class Discovery(
                     }
                 }
             }
+        }
+
+        /**
+         * Chassi sem o número de série: ficam fabricante, modelo, ano e fábrica (11 primeiros caracteres), que é o
+         * que identifica o carro para um perfil. Os 6 últimos são do exemplar.
+         */
+        fun maskVin(vin: String): String {
+            val v = vin.trim()
+            return if (v.length <= 11) v else v.take(11) + "*".repeat(v.length - 11)
+        }
+
+        /** Endereço para abrir a issue "novo carro" no GitHub já com o carro no título. */
+        fun newCarIssueUrl(car: String): String {
+            val title = java.net.URLEncoder.encode("Novo carro: ${car.ifBlank { "marca, modelo, ano e motor" }}", "UTF-8")
+            return "https://github.com/rotalabsco/rota-obd/issues/new?template=novo-carro.yml&title=$title"
         }
 
         fun describe(r: ObdResult): String = when (r) {
