@@ -16,9 +16,23 @@ O app passa a poder subir sozinho quando a central liga, sem ninguém abrir a te
 - **Iniciar junto com a central** (tela Conexão, desligado por padrão). Quando a central liga, o app sobe sem abrir a tela, conecta ao último adaptador e, com "Gravar toda viagem sozinho" ligado, começa a gravar. Se o Android fechar o app no meio do caminho, pede para ele ser religado.
 - **Últimos inícios no Registro.** O app anota cada vez que subiu e por quê (aberto na tela, a central ligou, o Android religou). A lista também vai na exportação, em `inicios.txt`.
 
+- **Viagem que ficou sem fim é fechada na abertura seguinte.** Na central, o app morre junto com a ignição, antes de a viagem terminar: por isso o relatório de eficiência e o envio da viagem não saíam. Agora, ao abrir, o app fecha as viagens dos últimos 7 dias que ficaram abertas, grava o relatório e põe a mais nova na fila de envio (se começou depois do aceite).
+- **Dados enviados diz o que falta.** Com o envio ligado e nada enviado ainda, a tela avisa que falta uma Descoberta completa e traz o botão "Fazer a Descoberta e enviar".
+- **Conexão no menu**, logo depois de Ao vivo. Na tela, "Iniciar junto com a central" e "Gravar toda viagem sozinho" subiram para o topo.
+
 ### Mudou
 
+- Ligar o envio com uma Descoberta completa já feita naquela abertura do app envia na hora, sem pedir outra.
 - **Voltar não desconecta mais.** A leitura deixou de depender da tela: sair do app com Voltar mantém a conexão e a gravação, com a notificação do Rota.OBD. Para parar, use Desconectar na tela Conexão.
+
+### Corrigido
+
+- Quando a conexão com o adaptador caía no meio da viagem, o arquivo da sessão fechava antes do marcador de fim. Agora o passo termina primeiro.
+
+### Descoberto
+
+- Câmbio `7E1 2108`, byte 2, bit `04`: alavanca no **modo manual** (o byte vai de `40` para `44`). Confirmado pelo dono em 06/12: 1ª segurada numa descida, com corte de injeção.
+- **4H não aparece** no motor nem no câmbio: na subida de 06/12 em 4H nenhum byte mudou além das temperaturas. O fluido do câmbio chegou a 88 °C, o mais quente já gravado.
 
 ### Limite conhecido
 

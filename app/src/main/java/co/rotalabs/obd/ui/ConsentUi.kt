@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.rotalabs.obd.core.Contribution
 import co.rotalabs.obd.ui.theme.Rl
+import co.rotalabs.obd.ui.theme.RlIcons
 import co.rotalabs.obd.ui.theme.RlType
 import java.time.Instant
 import java.time.ZoneId
@@ -131,6 +132,9 @@ fun ContributionCard(vm: ObdViewModel) {
     val status by vm.sendStatus.collectAsState()
     val queued by vm.sendQueued.collectAsState()
     val lastSent by vm.lastSentAt.collectAsState()
+    val basicQueued by vm.basicQueuedOnce.collectAsState()
+    val conn by vm.conn.collectAsState()
+    val busy by vm.busy.collectAsState()
     var preview by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -151,6 +155,25 @@ fun ContributionCard(vm: ObdViewModel) {
         status?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, style = MaterialTheme.typography.bodySmall, color = Rl.text)
+        }
+        // Ligar o interruptor não envia nada por si só: diz o que falta e oferece o caminho.
+        if (consent.sendsBasic && !basicQueued) {
+            Spacer(Modifier.height(10.dp))
+            val connected = conn is ConnState.Connected
+            Text(
+                "Falta uma Descoberta completa: é ela que lê os dados do carro que são enviados. Leva uns 2 minutos, " +
+                    "com a ignição ligada" + if (connected) "." else ". Conecte o adaptador primeiro.",
+                style = MaterialTheme.typography.bodySmall, color = Rl.text,
+            )
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("Fazer a Descoberta e enviar", { vm.runDiscovery(true) }, icon = RlIcons.radar, enabled = connected && busy == null)
+        }
+        if (consent.sendsTrips) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Viagens: sai uma por dia, de 10 minutos ou mais. Se a central desligou no meio, ela é fechada e enviada na próxima vez que o app abrir.",
+                style = MaterialTheme.typography.bodySmall, color = Rl.text3,
+            )
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

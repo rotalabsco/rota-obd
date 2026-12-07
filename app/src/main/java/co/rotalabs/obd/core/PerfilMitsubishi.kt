@@ -8,7 +8,8 @@ package co.rotalabs.obd.core
  * Câmbio (7E1):
  * - 2108, byte de dados 4: temperatura do fluido, °C = valor − 40 (a frio bate com a ambiente; aquece
  *   mais devagar que o motor). O byte 6 do 2102 é a mesma temperatura com −50.
- * - 2108, byte de dados 2: alavanca. E0 = P, 00 = R, 20 = N, 40 = D (bits altos).
+ * - 2108, byte de dados 2: alavanca. E0 = P, 00 = R, 20 = N, 40 = D (bits altos). O bit 04 liga no modo manual
+ *   (44 em vez de 40, visto em 06/12/2026).
  * - 2102, byte de dados 9: marcha engatada, um bit por marcha: 04 = 1ª, 08 = 2ª, 10 = 3ª, 20 = 4ª, 40 = 5ª.
  *
  * Motor (7E0):

@@ -53,6 +53,7 @@ import co.rotalabs.obd.core.ObdPids
 import co.rotalabs.obd.core.ObdResult
 import co.rotalabs.obd.core.SimulatedLink
 import co.rotalabs.obd.core.SleepPolicy
+import co.rotalabs.obd.core.TripRecovery
 import co.rotalabs.obd.core.TripReport
 import co.rotalabs.obd.core.Vehicle
 import kotlinx.coroutines.CancellationException
@@ -70,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -379,7 +381,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 },
             )
         }
-        flushContributions()
+        if (next.sendsBasic && !was.sendsBasic) queueBasic() else flushContributions()
     }
 
     private fun nextBasic(consent: Contribution.Consent): Map<String, Any> = Contribution.basic(
@@ -395,6 +397,10 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     val hasDiscoveryToSend: Boolean get() = lastReports != null
 
+    /** Dados do carro já entraram na fila alguma vez (hoje ou antes): a tela deixa de pedir a Descoberta. */
+    private val _basicQueuedOnce = MutableStateFlow(prefs.getString(KEY_BASIC_DAY, null) != null)
+    val basicQueuedOnce: StateFlow<Boolean> = _basicQueuedOnce
+
     /** Depois de uma Descoberta completa. No máximo dois por dia (a coleta guiada faz uma a frio e outra a quente). */
     private fun queueBasic() {
         val consent = _consent.value
@@ -408,6 +414,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         if (count >= 2) return
         if (contributionQueue.add(Contribution.TYPE_BASIC, Contribution.json(nextBasic(consent)), System.currentTimeMillis())) {
             prefs.edit().putString(KEY_BASIC_DAY, day).putInt(KEY_BASIC_COUNT, count + 1).apply()
+            _basicQueuedOnce.value = true
             log("Dados do carro na fila de envio")
         }
         flushContributions()
@@ -461,6 +468,77 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 sending.unlock()
                 _sendQueued.value = contributionQueue.pending().size
             }
+        }
+    }
+
+    // ---------- Viagem que ficou sem fim (o app morreu com a ignição) ----------
+
+    /**
+     * Na central o app morre junto com o carro, antes de a viagem chegar ao fim. Na abertura seguinte,
+     * fecha as viagens que ficaram abertas: relatório de eficiência, envio (com o aceite) e o marcador de
+     * fim que faltou no arquivo. Veja [TripRecovery].
+     */
+    private fun recoverUnfinishedTrips() {
+        val cutoff = System.currentTimeMillis() - RECOVER_DAYS * 24 * 3_600_000L
+        // A lista é tirada agora, antes de qualquer conexão: a sessão que vai nascer não entra.
+        val files = sessionsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".ndjson") && it.lastModified() >= cutoff }
+            ?.sortedByDescending { it.name }.orEmpty()
+        if (files.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            // Deixa a conexão sair na frente: ler os arquivos disputa o processador da central.
+            delay(5_000L)
+            var closed = 0
+            var reports = 0
+            var queued = false
+            for (f in files) {
+                runCatching {
+                    val open = f.useLines { TripRecovery.open(it) } ?: return@runCatching
+                    if (open.recorded) {
+                        // Sem conexão ainda, o modelo pode não ter sido escolhido: o carro com perfil já basta.
+                        val model = (_fuelModel.value as? FuelModel.DieselLoad) ?: if (profileActive()) FuelModel.DieselLoad() else null
+                        model?.let { diesel ->
+                            val acc = f.useLines { TripRecovery.report(it, open, diesel.refMm3) }
+                            File(sessionsDir, ExportLayout.guidedReportName(open.startTs, TripRecovery.STEP))
+                                .writeText(TripReport.text(acc, open.startTs, versionLabel()))
+                            reports++
+                        }
+                        val consent = _consent.value
+                        val demo = f.useLines { it.firstOrNull() }?.contains("\"device\":\"Simulador\"") == true
+                        // Só a viagem mais nova, e só se começou depois do aceite: o que foi gravado antes não é enviado.
+                        val startDay = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(open.startTs))
+                        if (!queued && !demo && consent.sendsTrips && consent.acceptedOn.isNotEmpty() && startDay >= consent.acceptedOn &&
+                            open.durationMs / 1000 >= Contribution.MIN_TRIP_S && prefs.getString(KEY_TRIP_DAY, null) != today()
+                        ) {
+                            queued = true
+                            queueTrip(f.useLines { TripRecovery.samples(it, open) }, open.durationMs / 1000)
+                        }
+                    }
+                    appendLine(f, TripRecovery.endMarker(open))
+                    closed++
+                }.onFailure { log("Não deu para fechar a viagem de ${f.name}: ${it.message}") }
+            }
+            if (closed > 0) {
+                log("$closed viagem(ns) que ficaram sem fim foram fechadas" + if (reports > 0) " ($reports com relatório de eficiência)" else "")
+                if (reports > 0) {
+                    setGuidedDone(TripRecovery.STEP, true)
+                    _tripReport.value = latestTripReport()
+                }
+            }
+        }
+    }
+
+    /** Acrescenta uma linha a uma sessão já fechada. Se a última linha ficou cortada, começa em linha nova. */
+    private fun appendLine(file: File, line: String) {
+        java.io.RandomAccessFile(file, "rw").use { raf ->
+            val len = raf.length()
+            var prefix = ""
+            if (len > 0) {
+                raf.seek(len - 1)
+                if (raf.read() != '\n'.code) prefix = "\n"
+            }
+            raf.seek(len)
+            raf.write((prefix + line + "\n").toByteArray())
         }
     }
 
@@ -831,6 +909,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         // Aqui, e não no init lá de cima: o Registro só existe a partir deste ponto do arquivo.
+        recoverUnfinishedTrips()
         StartLog.recent(getApplication(), 5).takeIf { it.isNotEmpty() }?.let { lines ->
             log("Últimos inícios do app:")
             lines.forEach { log("  $it") }
@@ -959,7 +1038,11 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     /** Solta o adaptador e tenta reconectar de tempos em tempos, até o carro ligar de novo. */
     private fun waitForCar() {
         val device = currentDevice ?: return
+        // O que estava rodando acabou de ser cancelado: espera ele fechar (a viagem grava o marcador de fim
+        // e o relatório ao parar) antes de fechar o arquivo da sessão.
+        val running = job
         viewModelScope.launch {
+            withTimeoutOrNull(3_000L) { running?.join() }
             disconnectInternal()
             _conn.value = ConnState.Connecting("${device.name} · aguardando o carro ligar")
             startReconnect(device)
@@ -1638,6 +1721,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_BASIC_DAY = "envio_basico_dia"
         private const val KEY_BASIC_COUNT = "envio_basico_no_dia"
         private const val KEY_TRIP_DAY = "envio_viagem_dia"
+        /** Viagens sem fim mais velhas que isto ficam como estão (a primeira abertura não relê o histórico inteiro). */
+        private const val RECOVER_DAYS = 7L
         private const val KEY_PROFILE_OFFERED = "perfil_mitsubishi_oferecido"
         private const val KEY_AUTO_TRIP = "gravar_viagem_sozinho"
         // O pedal entra junto: a fase da viagem (pé solto em D ou cruzeiro) é decidida a cada rotação.

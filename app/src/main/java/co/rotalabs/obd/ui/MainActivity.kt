@@ -270,7 +270,8 @@ private fun NavRail(vm: ObdViewModel, current: Tab, onSelect: (Tab) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Tab.entries.filter { it != Tab.CONNECT }.forEach { t ->
+            // Conexão entra no menu, logo depois do Ao vivo: só o bloco de estado lá embaixo não parecia botão.
+            (listOf(Tab.LIVE, Tab.CONNECT) + Tab.entries.filter { it != Tab.LIVE && it != Tab.CONNECT }).forEach { t ->
                 val badge = when {
                     t == Tab.DTC && stored > 0 -> stored.toString()
                     t == Tab.VERSION && update is UpdateState.Available -> "1"
@@ -792,9 +793,9 @@ private fun ConnectScreen(vm: ObdViewModel) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1.6f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 AdapterCard(conn, vm::disconnect)
-                PanelCard(vm)
-                AutoTripCard(vm)
                 AutoStartCard(vm)
+                AutoTripCard(vm)
+                PanelCard(vm)
                 SleepCard(conn, mode, volts)
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
