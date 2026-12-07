@@ -53,6 +53,7 @@ import co.rotalabs.obd.core.ObdPids
 import co.rotalabs.obd.core.ObdResult
 import co.rotalabs.obd.core.SimulatedLink
 import co.rotalabs.obd.core.SleepPolicy
+import co.rotalabs.obd.core.SendStatus
 import co.rotalabs.obd.core.TripRecovery
 import co.rotalabs.obd.core.TripReport
 import co.rotalabs.obd.core.Vehicle
@@ -336,6 +337,24 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private val _lastSentAt = MutableStateFlow(prefs.getLong(KEY_LAST_SENT, 0L).takeIf { it > 0 })
     val lastSentAt: StateFlow<Long?> = _lastSentAt
 
+    /** Estado de cada tipo de envio, para a tela dizer o que saiu, o que está na fila e o que falta. */
+    private val _sendDetail = MutableStateFlow(readSendDetail(null))
+    val sendDetail: StateFlow<SendStatus> = _sendDetail
+
+    private fun readSendDetail(problem: String?): SendStatus {
+        val names = contributionQueue.pending().map { it.name }
+        return SendStatus(
+            SendStatus.queued(names, Contribution.TYPE_BASIC), SendStatus.queued(names, Contribution.TYPE_TRIP),
+            prefs.getLong(KEY_LAST_SENT_BASIC, 0L).takeIf { it > 0 }, prefs.getLong(KEY_LAST_SENT_TRIP, 0L).takeIf { it > 0 }, problem,
+        )
+    }
+
+    /** Refaz o estado depois de qualquer mudança na fila; [problem] fica como estava se não for informado. */
+    private fun refreshSendDetail(problem: String? = _sendDetail.value.problem) {
+        _sendQueued.value = contributionQueue.pending().size
+        _sendDetail.value = readSendDetail(problem)
+    }
+
     private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
     private fun savedIdentity(): Contribution.Identity? {
@@ -370,7 +389,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         _askConsent.value = false
         if (!next.sendsBasic) contributionQueue.clear() else if (!next.sendsTrips) contributionQueue.clear(Contribution.TYPE_TRIP)
         if (!next.sendsTrips) tripSamples = null
-        _sendQueued.value = contributionQueue.pending().size
+        refreshSendDetail(null)
         if (next != was) {
             _sendStatus.value = null
             log(
@@ -446,19 +465,29 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Manda o que estiver na fila, um de cada vez. Sem internet, fica para a próxima. */
     private fun flushContributions() {
-        _sendQueued.value = contributionQueue.pending().size
+        refreshSendDetail()
         if (!_consent.value.sendsBasic || _sendQueued.value == 0) return
         viewModelScope.launch(Dispatchers.IO) {
             if (!sending.tryLock()) return@launch
+            var problem: String? = null
             try {
                 for (file in contributionQueue.pending()) {
                     if (!_consent.value.sendsBasic) break
-                    when (Contribution.outcome(uploader.send(file))) {
+                    val code = uploader.send(file)
+                    val now = System.currentTimeMillis()
+                    val outcome = Contribution.outcome(code)
+                    if (outcome != Contribution.Outcome.SENT) {
+                        problem = SendStatus.problem(code, SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(now)))
+                        log("Envio à RotaLabs: " + problem)
+                    }
+                    when (outcome) {
                         Contribution.Outcome.SENT -> {
+                            val trip = file.name.contains("-${Contribution.TYPE_TRIP}-")
                             file.delete()
-                            val now = System.currentTimeMillis()
-                            prefs.edit().putLong(KEY_LAST_SENT, now).apply()
+                            prefs.edit().putLong(KEY_LAST_SENT, now).putLong(if (trip) KEY_LAST_SENT_TRIP else KEY_LAST_SENT_BASIC, now).apply()
                             _lastSentAt.value = now
+                            problem = null
+                            log(if (trip) "Parte da viagem enviada à RotaLabs" else "Dados do carro enviados à RotaLabs")
                         }
                         Contribution.Outcome.DROP -> file.delete()
                         Contribution.Outcome.RETRY -> break
@@ -466,7 +495,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } finally {
                 sending.unlock()
-                _sendQueued.value = contributionQueue.pending().size
+                refreshSendDetail(problem)
             }
         }
     }
@@ -553,8 +582,11 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             _sendStatus.value = when (code) {
                 200, 404 -> {
                     // Instalação nova se a pessoa voltar a enviar: nada liga os envios futuros aos apagados.
-                    prefs.edit().remove(KEY_INSTALLATION).remove(KEY_SECRET).remove(KEY_LAST_SENT).apply()
+                    prefs.edit().remove(KEY_INSTALLATION).remove(KEY_SECRET).remove(KEY_LAST_SENT)
+                        .remove(KEY_LAST_SENT_BASIC).remove(KEY_LAST_SENT_TRIP).remove(KEY_BASIC_DAY).apply()
                     _lastSentAt.value = null
+                    _basicQueuedOnce.value = false
+                    refreshSendDetail(null)
                     if (code == 200) "Apagado do servidor. Os envios ficaram desligados." else "Não havia nada seu no servidor. Os envios ficaram desligados."
                 }
                 null -> "Os envios foram desligados, mas não deu para falar com o servidor (sem internet?). Toque de novo para apagar o que já foi enviado."
@@ -1718,6 +1750,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_INSTALLATION = "envio_instalacao"
         private const val KEY_SECRET = "envio_segredo"
         private const val KEY_LAST_SENT = "envio_ultimo"
+        private const val KEY_LAST_SENT_BASIC = "envio_ultimo_basico"
+        private const val KEY_LAST_SENT_TRIP = "envio_ultimo_viagem"
         private const val KEY_BASIC_DAY = "envio_basico_dia"
         private const val KEY_BASIC_COUNT = "envio_basico_no_dia"
         private const val KEY_TRIP_DAY = "envio_viagem_dia"
