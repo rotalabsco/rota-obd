@@ -2,6 +2,8 @@ package co.rotalabs.obd.ui
 
 import android.Manifest
 import android.content.Intent
+import co.rotalabs.obd.RotaObdApp
+import co.rotalabs.obd.android.StartLog
 import co.rotalabs.obd.core.PanelItems
 import co.rotalabs.obd.core.PerfilMitsubishi
 import co.rotalabs.obd.core.FuelModel
@@ -17,7 +19,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,10 +96,13 @@ import co.rotalabs.obd.ui.theme.RlType
 import co.rotalabs.obd.ui.theme.RotaTheme
 
 class MainActivity : ComponentActivity() {
-    private val vm: ObdViewModel by viewModels()
+    /** A mesma do serviço e do início com a central: é do processo, não desta tela. */
+    private val vm: ObdViewModel get() = (application as RotaObdApp).vm
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        (application as RotaObdApp).screenSeen = true
+        if (savedInstanceState == null) StartLog.add(this, StartLog.SCREEN)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             RotaTheme {
@@ -790,6 +794,7 @@ private fun ConnectScreen(vm: ObdViewModel) {
                 AdapterCard(conn, vm::disconnect)
                 PanelCard(vm)
                 AutoTripCard(vm)
+                AutoStartCard(vm)
                 SleepCard(conn, mode, volts)
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -857,6 +862,29 @@ private fun AutoTripCard(vm: ObdViewModel) {
             }
             Switch(
                 on, vm::setAutoTrip,
+                colors = SwitchDefaults.colors(checkedTrackColor = Rl.orange, checkedThumbColor = Rl.onAccent, uncheckedTrackColor = Rl.sunken),
+            )
+        }
+    }
+}
+
+/** Sobe o app sozinho quando a central liga, para conectar e gravar sem ninguém abrir a tela. */
+@Composable
+private fun AutoStartCard(vm: ObdViewModel) {
+    val on by vm.autoStart.collectAsState()
+    RlCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Iniciar junto com a central", style = MaterialTheme.typography.titleMedium, color = Rl.text)
+                Text(
+                    "Quando a central liga, o app sobe sem abrir a tela e conecta ao último adaptador. Algumas centrais " +
+                        "fecham os apps ao desligar o carro e não avisam ao ligar: nelas, inclua o Rota.OBD também na " +
+                        "opção de início automático da própria central. O Registro mostra os últimos inícios.",
+                    style = MaterialTheme.typography.bodySmall, color = Rl.text3,
+                )
+            }
+            Switch(
+                on, vm::setAutoStart,
                 colors = SwitchDefaults.colors(checkedTrackColor = Rl.orange, checkedThumbColor = Rl.onAccent, uncheckedTrackColor = Rl.sunken),
             )
         }

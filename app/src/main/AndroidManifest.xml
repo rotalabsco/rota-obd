@@ -25,7 +25,11 @@
     <!-- Painel flutuante por cima do Maps -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- "Iniciar junto com a central": sobe o serviço quando a central liga -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
+        android:name=".RotaObdApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Rota.OBD"
@@ -45,6 +49,16 @@
             android:name=".android.ObdService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Exportado porque o aviso de boot vem do sistema; o receptor ignora qualquer outra ação. -->
+        <receiver
+            android:name=".android.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".android.InstallResultReceiver"

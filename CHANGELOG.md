@@ -7,6 +7,23 @@ As versões seguem `maior.menor.correção`. Entre uma versão e outra, cada mud
 Como ler: **Novo** é recurso que não existia, **Mudou** é comportamento diferente do anterior,
 **Corrigido** é defeito, **Descoberto** é o que aprendemos lendo o carro.
 
+## [1.0.2] - 2026-12-07
+
+O app passa a poder subir sozinho quando a central liga, sem ninguém abrir a tela.
+
+### Novo
+
+- **Iniciar junto com a central** (tela Conexão, desligado por padrão). Quando a central liga, o app sobe sem abrir a tela, conecta ao último adaptador e, com "Gravar toda viagem sozinho" ligado, começa a gravar. Se o Android fechar o app no meio do caminho, pede para ele ser religado.
+- **Últimos inícios no Registro.** O app anota cada vez que subiu e por quê (aberto na tela, a central ligou, o Android religou). A lista também vai na exportação, em `inicios.txt`.
+
+### Mudou
+
+- **Voltar não desconecta mais.** A leitura deixou de depender da tela: sair do app com Voltar mantém a conexão e a gravação, com a notificação do Rota.OBD. Para parar, use Desconectar na tela Conexão.
+
+### Limite conhecido
+
+- Central que fecha os apps ao desligar o carro e acorda sem reiniciar não avisa o app. Nesse caso, inclua o Rota.OBD na opção de início automático da própria central.
+
 ## [1.0.1] - 2026-12-05
 
 O app passa a poder enviar os dados do carro à RotaLabs, para montarmos perfis de outros modelos.
