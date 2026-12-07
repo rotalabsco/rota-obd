@@ -17,8 +17,8 @@ O app passa a poder subir sozinho quando a central liga, sem ninguém abrir a te
 - **Últimos inícios no Registro.** O app anota cada vez que subiu e por quê (aberto na tela, a central ligou, o Android religou). A lista também vai na exportação, em `inicios.txt`.
 
 - **Viagem que ficou sem fim é fechada na abertura seguinte.** Na central, o app morre junto com a ignição, antes de a viagem terminar: por isso o relatório de eficiência e o envio da viagem não saíam. Agora, ao abrir, o app fecha as viagens dos últimos 7 dias que ficaram abertas, grava o relatório e põe a mais nova na fila de envio (se começou depois do aceite).
-- **Dados enviados diz o que falta.** Com o envio ligado e nada enviado ainda, a tela avisa que falta uma Descoberta completa e traz o botão "Fazer a Descoberta e enviar".
-- **Conexão no menu**, logo depois de Ao vivo. Na tela, "Iniciar junto com a central" e "Gravar toda viagem sozinho" subiram para o topo.
+- **Dados enviados diz o que saiu e o que falta.** Uma linha para os dados do carro e outra para as viagens: enviado (com dia e hora), na fila esperando a internet, ou o que falta para sair. Se o servidor recusar ou não houver internet, a tela diz. Com nada enviado ainda, traz o botão "Fazer a Descoberta e enviar".
+- Na tela Conexão (o bloco do Bluetooth, no canto do menu), "Iniciar junto com a central" e "Gravar toda viagem sozinho" subiram para o topo.
 
 ### Mudou
 

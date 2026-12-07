@@ -270,8 +270,7 @@ private fun NavRail(vm: ObdViewModel, current: Tab, onSelect: (Tab) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Conexão entra no menu, logo depois do Ao vivo: só o bloco de estado lá embaixo não parecia botão.
-            (listOf(Tab.LIVE, Tab.CONNECT) + Tab.entries.filter { it != Tab.LIVE && it != Tab.CONNECT }).forEach { t ->
+            Tab.entries.filter { it != Tab.CONNECT }.forEach { t ->
                 val badge = when {
                     t == Tab.DTC && stored > 0 -> stored.toString()
                     t == Tab.VERSION && update is UpdateState.Available -> "1"

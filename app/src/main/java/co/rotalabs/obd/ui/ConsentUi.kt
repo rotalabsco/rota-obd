@@ -130,8 +130,7 @@ private val quando = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
 fun ContributionCard(vm: ObdViewModel) {
     val consent by vm.consent.collectAsState()
     val status by vm.sendStatus.collectAsState()
-    val queued by vm.sendQueued.collectAsState()
-    val lastSent by vm.lastSentAt.collectAsState()
+    val detail by vm.sendDetail.collectAsState()
     val basicQueued by vm.basicQueuedOnce.collectAsState()
     val conn by vm.conn.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -143,15 +142,20 @@ fun ContributionCard(vm: ObdViewModel) {
         Spacer(Modifier.height(10.dp))
         ConsentChoices(consent.sendsBasic, consent.sendsTrips, vm::setConsent)
         Spacer(Modifier.height(12.dp))
-        val state = when {
-            !consent.sendsBasic -> "Envio desligado. Nada sai deste aparelho."
-            else -> listOfNotNull(
-                "Aceito em ${consent.acceptedOn.split("-").reversed().joinToString("/")}.",
-                lastSent?.let { "Último envio: ${quando.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))}." } ?: "Ainda não enviou nada.",
-                if (queued > 0) "$queued na fila, esperando internet." else null,
-            ).joinToString(" ")
+        if (!consent.sendsBasic) {
+            Text("Envio desligado. Nada sai deste aparelho.", style = MaterialTheme.typography.bodySmall, color = Rl.text3)
+        } else {
+            val whenText: (Long) -> String = { quando.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())) }
+            Text("Aceito em ${consent.acceptedOn.split("-").reversed().joinToString("/")}.", style = MaterialTheme.typography.bodySmall, color = Rl.text3)
+            Spacer(Modifier.height(6.dp))
+            // Uma linha por tipo: o que já saiu, o que está na fila e o que falta.
+            Text(detail.basicLine(whenText), style = MaterialTheme.typography.bodyMedium, color = Rl.text)
+            Text(detail.tripLine(consent.sendsTrips, whenText), style = MaterialTheme.typography.bodyMedium, color = Rl.text)
+            detail.problem?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Rl.warning)
+            }
         }
-        Text(state, style = MaterialTheme.typography.bodySmall, color = Rl.text3)
         status?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, style = MaterialTheme.typography.bodySmall, color = Rl.text)
@@ -161,19 +165,12 @@ fun ContributionCard(vm: ObdViewModel) {
             Spacer(Modifier.height(10.dp))
             val connected = conn is ConnState.Connected
             Text(
-                "Falta uma Descoberta completa: é ela que lê os dados do carro que são enviados. Leva uns 2 minutos, " +
+                "A Descoberta completa é a leitura que vai no envio dos dados do carro. Leva uns 2 minutos, " +
                     "com a ignição ligada" + if (connected) "." else ". Conecte o adaptador primeiro.",
-                style = MaterialTheme.typography.bodySmall, color = Rl.text,
+                style = MaterialTheme.typography.bodySmall, color = Rl.text3,
             )
             Spacer(Modifier.height(8.dp))
             PrimaryButton("Fazer a Descoberta e enviar", { vm.runDiscovery(true) }, icon = RlIcons.radar, enabled = connected && busy == null)
-        }
-        if (consent.sendsTrips) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Viagens: sai uma por dia, de 10 minutos ou mais. Se a central desligou no meio, ela é fechada e enviada na próxima vez que o app abrir.",
-                style = MaterialTheme.typography.bodySmall, color = Rl.text3,
-            )
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
