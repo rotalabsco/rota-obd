@@ -170,11 +170,12 @@ private fun App(vm: ObdViewModel, shareText: (String) -> Unit, shareZip: () -> U
     // Ao conectar a partir da tela de conexão, leva direto para as leituras.
     LaunchedEffect(conn) {
         val now = conn is ConnState.Connected
-        if (now && !wasConnected && tab == Tab.CONNECT) tab = Tab.LIVE
+        // Com a Descoberta combinada no tour, ela começa sozinha: mostra a tela dela.
+        if (now && !wasConnected && tab == Tab.CONNECT) tab = if (vm.tourDiscoveryPending.value) Tab.DISCOVERY else Tab.LIVE
         wasConnected = now
     }
     RefuelDialog(vm)
-    FirstRunTour(vm)
+    FirstRunTour(vm) { tab = it }
     // Android 13+: sem esta permissão a notificação da leitura em segundo plano fica escondida.
     val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -341,20 +342,71 @@ private fun RailItem(label: String, icon: ImageVector, selected: Boolean, badge:
 // ---------- Qual é o seu carro ----------
 
 /**
- * Primeira abertura, em três telas: o que o app faz, qual é o carro e se a pessoa quer enviar dados.
+ * Primeira abertura, em quatro telas: o que o app faz, qual é o carro, a Descoberta e, quando ela termina, se a pessoa quer enviar dados.
  * Quem já usava o app (já respondeu o carro) vê só a última, uma vez.
  */
 @Composable
-private fun FirstRunTour(vm: ObdViewModel) {
+private fun FirstRunTour(vm: ObdViewModel, goTo: (Tab) -> Unit) {
     val askCar by vm.askCar.collectAsState()
+    val askDiscovery by vm.askDiscovery.collectAsState()
+    val discoveryPending by vm.tourDiscoveryPending.collectAsState()
     val askConsent by vm.askConsent.collectAsState()
+    val conn by vm.conn.collectAsState()
     val firstRun = remember { vm.askCar.value }
     var welcomed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     when {
         askCar && !welcomed -> WelcomeDialog { welcomed = true }
         askCar -> CarQuestionDialog(vm)
-        askConsent -> ConsentDialog(vm, step = if (firstRun) "3 de 3" else null)
+        askDiscovery -> DiscoverySuggestionDialog(
+            connected = conn is ConnState.Connected,
+            onDo = {
+                goTo(if (conn is ConnState.Connected) Tab.DISCOVERY else Tab.CONNECT)
+                vm.answerDiscovery(true)
+            },
+            onSkip = { vm.answerDiscovery(false) },
+        )
+        // O pedido de envio espera a Descoberta combinada terminar: aí o aceite já tem o que enviar.
+        askConsent && !discoveryPending -> ConsentDialog(vm, step = if (firstRun || vm.fromTour) "4 de 4" else null)
     }
+}
+
+/** Terceiro passo do tour: a Descoberta, antes do pedido de envio. */
+@Composable
+private fun DiscoverySuggestionDialog(connected: Boolean, onDo: () -> Unit, onSkip: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { },
+        containerColor = Rl.raised,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Overline("3 de 4")
+                Text("Conhecer o seu carro", style = MaterialTheme.typography.headlineSmall)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "A Descoberta pergunta ao carro tudo o que ele sabe informar: quais leituras existem, os códigos de falha " +
+                        "e os dados próprios do fabricante. É com ela que o app sabe o que dá para mostrar no seu modelo.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                Text(
+                    "Leva uns 2 minutos, com a ignição ligada (o motor pode ficar desligado). Ela só lê; não muda nada no carro.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                Text(
+                    if (connected) "O adaptador já está conectado: a Descoberta começa agora."
+                    else "Primeiro conecte o adaptador. A Descoberta começa sozinha assim que conectar.",
+                    style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
+                )
+                Text(
+                    "Quando ela terminar, o app pergunta se você quer enviar esses dados para ajudar no perfil do seu modelo.",
+                    style = MaterialTheme.typography.bodySmall, color = Rl.text3,
+                )
+            }
+        },
+        confirmButton = { PrimaryButton(if (connected) "Fazer a Descoberta" else "Conectar e fazer a Descoberta", onDo, icon = RlIcons.radar) },
+        dismissButton = { GhostButton("Agora não", onSkip) },
+    )
 }
 
 @Composable
@@ -364,7 +416,7 @@ private fun WelcomeDialog(onNext: () -> Unit) {
         containerColor = Rl.raised,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Overline("1 de 3")
+                Overline("1 de 4")
                 Text("Bem-vindo ao Rota.OBD", style = MaterialTheme.typography.headlineSmall)
             }
         },
@@ -400,7 +452,7 @@ private fun CarQuestionDialog(vm: ObdViewModel) {
         containerColor = Rl.raised,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Overline("2 de 3")
+                Overline("2 de 4")
                 Text("Qual é o seu carro?", style = MaterialTheme.typography.headlineSmall)
             }
         },

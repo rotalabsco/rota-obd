@@ -304,6 +304,36 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         v?.let { updateVehicle(it) }
     }
 
+    /**
+     * Tour da primeira abertura: depois do carro, o app sugere a Descoberta, e o pedido de envio dos dados
+     * só aparece quando ela termina (aí a pessoa já viu o que o carro informa, e o aceite envia na hora).
+     * Quem já usava o app não vê esta sugestão.
+     */
+    private val _askDiscovery = MutableStateFlow(_askCar.value && !prefs.getBoolean(KEY_TOUR_DISCOVERY_ASKED, false))
+    val askDiscovery: StateFlow<Boolean> = _askDiscovery
+
+    /** A pessoa aceitou fazer a Descoberta no tour e ela ainda não terminou: o pedido de envio espera. */
+    private val _tourDiscoveryPending = MutableStateFlow(prefs.getBoolean(KEY_TOUR_DISCOVERY_PENDING, false))
+    val tourDiscoveryPending: StateFlow<Boolean> = _tourDiscoveryPending
+
+    /** Passou pelo tour novo (com a sugestão da Descoberta): o pedido de envio aparece como o último passo dele. */
+    val fromTour: Boolean get() = prefs.getBoolean(KEY_TOUR_DISCOVERY_ASKED, false)
+
+    fun answerDiscovery(doIt: Boolean) {
+        prefs.edit().putBoolean(KEY_TOUR_DISCOVERY_ASKED, true).putBoolean(KEY_TOUR_DISCOVERY_PENDING, doIt).apply()
+        _askDiscovery.value = false
+        _tourDiscoveryPending.value = doIt
+        // Já conectado: começa agora. Senão, começa sozinha assim que conectar (veja openConnection).
+        if (doIt && _conn.value is ConnState.Connected) runDiscovery(true)
+    }
+
+    /** A Descoberta do tour terminou, ou a pessoa desistiu dela: o pedido de envio pode aparecer. */
+    private fun endTourDiscovery() {
+        if (!_tourDiscoveryPending.value) return
+        prefs.edit().putBoolean(KEY_TOUR_DISCOVERY_PENDING, false).apply()
+        _tourDiscoveryPending.value = false
+    }
+
     // ---------- Dados enviados à RotaLabs (só com o aceite da pessoa) ----------
 
     /** Fila na área interna do app: não entra na exportação nem fica visível para outros apps. */
@@ -387,6 +417,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
             .putInt(KEY_CONSENT_ASKED, Contribution.TERM).apply()
         _consent.value = next
         _askConsent.value = false
+        endTourDiscovery()
         if (!next.sendsBasic) contributionQueue.clear() else if (!next.sendsTrips) contributionQueue.clear(Contribution.TYPE_TRIP)
         if (!next.sendsTrips) tripSamples = null
         refreshSendDetail(null)
@@ -1039,6 +1070,13 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                 if (resumeLive) {
                     resumeLive = false
                     viewModelScope.launch { startLive() }
+                } else if (_tourDiscoveryPending.value) {
+                    // Combinada no tour da primeira abertura: começa sozinha assim que o carro é identificado.
+                    viewModelScope.launch {
+                        delay(500)
+                        log("Descoberta combinada na primeira abertura")
+                        runDiscovery(true)
+                    }
                 } else {
                     viewModelScope.launch {
                         delay(500)
@@ -1218,6 +1256,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         resumeLive = false
         // Parou de propósito: a gravação automática só volta na próxima conexão.
         autoTripSuppressed = true
+        endTourDiscovery()
         job?.cancel()
     }
 
@@ -1292,7 +1331,10 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         _report.value = text
         _step.value = null
         // Só a Descoberta completa vai para o envio: a rápida relê apenas o que já se conhece.
-        if (sweep21 && !fast) queueBasic()
+        if (sweep21 && !fast) {
+            endTourDiscovery()
+            queueBasic()
+        }
     }
 
     /** Marca ou desmarca um dado do Ao vivo; vale na hora, inclusive com a leitura em andamento. */
@@ -1742,6 +1784,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_KNOWN_LIDS = "lids_conhecidos"
         private const val KEY_TEST_CHANNEL = "canal_de_teste"
         private const val KEY_CAR_ASKED = "carro_perguntado"
+        private const val KEY_TOUR_DISCOVERY_ASKED = "tour_descoberta_perguntada"
+        private const val KEY_TOUR_DISCOVERY_PENDING = "tour_descoberta_pendente"
         private const val KEY_SEND_BASIC = "envio_basico"
         private const val KEY_SEND_TRIPS = "envio_viagens"
         private const val KEY_CONSENT_TERM = "envio_termo"
