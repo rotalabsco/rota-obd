@@ -32,6 +32,12 @@ Detalhes:
   prazo, para não interromper algo feito de propósito com a ignição ligada e o motor desligado.
 - Se o adaptador cair por conta própria (entrou em espera), o app passa a aguardar o carro e reconecta.
 - Ao abrir o app, ele conecta sozinho ao último adaptador usado, se a permissão de Bluetooth já foi dada.
+- Com "Iniciar junto com a central" ligado (tela Conexão), o app sobe sem tela quando a central liga
+  (`android/BootReceiver.kt` chama o `ObdService`) e conecta do mesmo jeito. A leitura é do processo
+  (`RotaObdApp`), não da tela: Voltar não desconecta. Cada início fica anotado em `inicios.txt`
+  (`android/StartLog.kt`), que aparece no Registro e na exportação.
+- Central que mata os apps ao dormir e acorda sem reiniciar não entrega o aviso de boot: aí só a opção
+  de início automático da própria central resolve.
 - "Desconectar" na tela de conexão esquece o adaptador e para as tentativas.
 - O modo demonstração não usa o vigia.
 

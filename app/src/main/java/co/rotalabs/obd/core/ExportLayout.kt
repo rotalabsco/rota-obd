@@ -74,6 +74,7 @@ object ExportLayout {
         appendLine("descobertas/         relatórios de Descobertas feitas fora da Coleta guiada")
         appendLine("sessoes-completas/   cada conexão com o adaptador, inteira, sem recorte")
         appendLine("garagem/             garagem e vencimentos")
+        appendLine("inicios.txt          cada vez que o app subiu e por quê (tela, central ligou, Android religou)")
         appendLine()
         appendLine("Antes de enviar a alguém: as sessões e a garagem trazem o chassi completo, a placa e os")
         appendLine("abastecimentos. Para montar o perfil de um carro bastam as pastas coleta/ e descobertas/;")

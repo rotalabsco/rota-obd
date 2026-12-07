@@ -19,6 +19,7 @@ import co.rotalabs.obd.android.FoundDevice
 import co.rotalabs.obd.android.InstallResultReceiver
 import co.rotalabs.obd.android.FloatingPanel
 import co.rotalabs.obd.android.ObdService
+import co.rotalabs.obd.android.StartLog
 import co.rotalabs.obd.android.Updater
 import co.rotalabs.obd.core.UpdateCheck
 import co.rotalabs.obd.core.FuelModel
@@ -178,11 +179,14 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private var currentDevice: FoundDevice? = null
     private var currentName = ""
     private var currentDetail = ""
-    private val prefs = app.getSharedPreferences("rota-obd", Context.MODE_PRIVATE)
+    private val prefs = app.getSharedPreferences(ObdService.PREFS, Context.MODE_PRIVATE)
     /** Gravação automática da viagem ao ligar o motor (veja maybeAutoTrip). */
     private val _autoTrip = MutableStateFlow(prefs.getBoolean(KEY_AUTO_TRIP, true))
     val autoTrip: StateFlow<Boolean> = _autoTrip
     private var autoTripSuppressed = false
+    /** Iniciar junto com a central (veja [co.rotalabs.obd.android.BootReceiver]). Desligado por padrão. */
+    private val _autoStart = MutableStateFlow(prefs.getBoolean(ObdService.KEY_AUTO_START, false))
+    val autoStart: StateFlow<Boolean> = _autoStart
     private val _guidedDone = MutableStateFlow(prefs.getStringSet(KEY_GUIDED_DONE, null)?.toSet() ?: emptySet())
     val guidedDone: StateFlow<Set<String>> = _guidedDone
     private val _guidedRun = MutableStateFlow<GuidedRun?>(null)
@@ -487,9 +491,15 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         PerfilMitsubishi.describe(_garage.value.vehicle).let { d -> if (d != _garage.value.vehicle) updateGarage { PerfilMitsubishi.describe(it.vehicle).let { v -> it.copy(vehicle = v) } } }
         // Lista salva por uma versão anterior: refaz os calculados (ex.: λ) sem esperar o Ao vivo ou a Descoberta.
         _liveAvailable.value.filter { it < 0x100 }.takeIf { it.isNotEmpty() }?.let { setLiveAvailable(it) }
+        // Antes do serviço: sem tela, ele já nasce com "aguardando o carro" e não é desligado por engano.
+        autoConnectOnStart()
         keepRunningInBackground()
         driveFloatingPanel()
-        autoConnectOnStart()
+    }
+
+    /** O app subiu sem tela (a central ligou): o painel flutuante pode aparecer, como com outro app na frente. */
+    fun startedWithoutScreen() {
+        _appVisible.value = false
     }
 
     /** PIDs que o painel flutuante precisa, se ele estiver ligado. */
@@ -819,6 +829,14 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private val logBuffer = ArrayDeque<String>()
     private var logPublishPending = false
 
+    init {
+        // Aqui, e não no init lá de cima: o Registro só existe a partir deste ponto do arquivo.
+        StartLog.recent(getApplication(), 5).takeIf { it.isNotEmpty() }?.let { lines ->
+            log("Últimos inícios do app:")
+            lines.forEach { log("  $it") }
+        }
+    }
+
     /** HH:mm:ss.SSS da hora local, sem SimpleDateFormat (caro demais para uma linha por leitura). */
     private fun clock(): String {
         val now = System.currentTimeMillis()
@@ -1090,6 +1108,12 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Gravação automática da viagem ----------
 
+
+    fun setAutoStart(on: Boolean) {
+        _autoStart.value = on
+        prefs.edit().putBoolean(ObdService.KEY_AUTO_START, on).apply()
+        log(if (on) "Iniciar junto com a central: ligado" else "Iniciar junto com a central: desligado")
+    }
 
     fun setAutoTrip(on: Boolean) {
         _autoTrip.value = on
@@ -1588,6 +1612,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
                     put("${ExportLayout.stepFolder(step)}/${f.name}", lines.joinToString("\n", postfix = "\n").toByteArray())
                 }
             }
+            StartLog.file(getApplication()).takeIf { it.exists() }?.let { put(StartLog.FILE, it.readBytes()) }
             put("LEIA-ME.txt", ExportLayout.readme(markers, versionLabel(), _garage.value.vehicle.description).toByteArray())
         }
         return out
@@ -1628,7 +1653,7 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_PANEL_X = "painel_flutuante_x"
         private const val KEY_PANEL_Y = "painel_flutuante_y"
         private const val KEY_GUIDED_DONE = "coleta_guiada_feitos"
-        private const val KEY_ADDRESS = "ultimo_adaptador"
+        private const val KEY_ADDRESS = ObdService.KEY_ADDRESS
         private const val KEY_BLE = "ultimo_adaptador_ble"
         private const val KEY_NAME = "ultimo_adaptador_nome"
         private const val KEY_LIVE_SELECTION = "ao_vivo_selecao"
