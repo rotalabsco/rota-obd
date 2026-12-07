@@ -92,7 +92,7 @@ private fun PrivacyLink(vm: ObdViewModel) {
     })
 }
 
-/** Última tela da primeira abertura. Quem já usava o app vê só esta, uma vez. */
+/** Última tela da primeira abertura, depois da Descoberta sugerida no tour. Quem já usava o app vê só esta, uma vez. */
 @Composable
 fun ConsentDialog(vm: ObdViewModel, step: String?) {
     var basic by rememberSaveable { mutableStateOf(false) }
@@ -114,6 +114,18 @@ fun ConsentDialog(vm: ObdViewModel, step: String?) {
                         "mudar ou apagar tudo depois, em Versão → Dados enviados.",
                     style = MaterialTheme.typography.bodyMedium, color = Rl.text2,
                 )
+                if (vm.hasDiscoveryToSend) {
+                    Text(
+                        "A Descoberta já foi feita: se você aceitar, os dados do carro saem agora. \"Ver o próximo envio\", " +
+                            "em Versão → Dados enviados, mostra exatamente o que vai.",
+                        style = MaterialTheme.typography.bodySmall, color = Rl.text,
+                    )
+                } else {
+                    Text(
+                        "Os dados do carro só saem depois de uma Descoberta completa (aba Descoberta, uns 2 minutos).",
+                        style = MaterialTheme.typography.bodySmall, color = Rl.text3,
+                    )
+                }
                 ConsentChoices(basic, trips) { b, t -> basic = b; trips = t }
                 PrivacyLink(vm)
             }
