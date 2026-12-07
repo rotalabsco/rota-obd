@@ -88,6 +88,29 @@ byte com rotação, velocidade, carga e temperatura do motor (correlação), e c
 O que foi para o app (perfil `core/PerfilMitsubishi.kt`, só para a calibração 1860C02202): temperatura do fluido do
 câmbio (alerta a 100 °C, sério a 115 °C) e marcha engatada, no Ao vivo, no painel e na gravação da viagem.
 
+## Morro em 4H e descida no modo manual (06/12/2026, versão 1.0.1)
+
+Cinco gravações no dia: 4h20, 229 km, 9,8 km/L estimados. O dono subiu um morro em **4H** por volta das 10:30 e
+desceu à tarde reduzindo no **modo manual** da alavanca.
+
+| Trecho | O que as centrais mostram | Consumo estimado |
+|---|---|---|
+| 10:26–10:37, subida em 4H (4,3 km) | 20–30 km/h em 2ª e 3ª, carga de 40–48%, 1.700–1.850 rpm; fluido do câmbio de 67 para **88 °C** | 2,5 km/L · 8,7 L/h |
+| 15:27–15:38, descida no manual (4,2 km) | 1ª segurada a ~20 km/h, 1.600–1.800 rpm, pedal e carga em 0 (corte de injeção) | 0,6 L/h |
+| 15–32 km/h nos outros momentos | | 6,3 km/L · 3,9 L/h |
+
+- **`7E1 2108` byte 2, bit `04` = modo manual.** O byte da alavanca vai de `40` (D) para `44`. Nunca tinha aparecido
+  em ~8.600 leituras anteriores; em 06/12 aparece só nos momentos de redução manual (09:55, 15:27–15:38, 16:12,
+  17:42). Confirmado pelo dono. `7E1 2104` byte 1 bit 1 e `7E1 210A` byte 1 bit 5 mudaram no mesmo intervalo (poucas
+  leituras, confiança baixa).
+- **4H não aparece em 7E0 nem em 7E1.** Nenhum bit mudou só na subida, fora os das temperaturas. A relação
+  rotação/velocidade ficou no máximo 25% acima do normal (patinação do conversor sob carga); reduzida (4LLc) daria
+  quase o dobro, então ela deve ser visível por essa conta, mas ainda não foi gravada.
+- A central do 4x4 e a do ABS não respondem nos endereços que o app consulta (7E0–7E7). Para ler a posição da tração
+  seria preciso descobrir o endereço delas.
+- O custo da tração em si não dá para tirar daqui: o gasto da manhã é o da subida. O teste é o mesmo trecho plano,
+  na mesma velocidade, uma vez em 2H e outra em 4H.
+
 ## Viagem de 22/11/2026 (restaurante, ida e volta, versão 0.1.26)
 
 Gravação automática nas duas pernas: 10:21–10:46 e 12:51–13:22. Painel no fim: **235.715 km**.
