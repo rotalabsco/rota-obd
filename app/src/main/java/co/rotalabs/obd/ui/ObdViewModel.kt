@@ -87,6 +87,17 @@ sealed class ConnState {
     data class Failed(val message: String) : ConnState()
 }
 
+/**
+ * Texto da notificação do serviço em primeiro plano; null quando o serviço pode sair.
+ * Com "Iniciar junto com a central" ligado ([autoStart]) o app fica sempre em primeiro plano, mesmo sem
+ * conexão: na central, um app sem serviço é fechado assim que sai da tela.
+ */
+internal fun serviceText(c: ConnState, busy: String?, autoStart: Boolean): String? = when (c) {
+    is ConnState.Connected -> "Conectado a ${c.name}" + (busy?.let { " · $it" } ?: "")
+    is ConnState.Connecting -> if (c.name.contains("aguardando")) "Aguardando o carro ligar" else "Conectando ao adaptador"
+    else -> if (autoStart) "Em espera" else null
+}
+
 /** Uma leitura ao vivo. Sem valor, [status] diz por quê (sem dados, tempo esgotado...): nunca vira zero. */
 data class LiveValue(
     val pid: Int,
@@ -792,13 +803,8 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private fun keepRunningInBackground() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            combine(_conn, _busy) { c, b ->
-                when (c) {
-                    is ConnState.Connected -> "Conectado a ${c.name}" + (b?.let { " · $it" } ?: "")
-                    is ConnState.Connecting -> if (c.name.contains("aguardando")) "Aguardando o carro ligar" else "Conectando ao adaptador"
-                    else -> null
-                }
-            }.distinctUntilChanged().collect { text ->
+            combine(_conn, _busy, _autoStart) { c, b, auto -> serviceText(c, b, auto) }
+                .distinctUntilChanged().collect { text ->
                 if (text == null) ObdService.hide(app) else ObdService.show(app, text)
             }
         }
@@ -970,9 +976,51 @@ class ObdViewModel(app: Application) : AndroidViewModel(app) {
     private val logBuffer = ArrayDeque<String>()
     private var logPublishPending = false
 
+    // ---------- Sinal de vida (diagnóstico da central) ----------
+
+    private val aliveFile = File(app.filesDir, "vivo.txt")
+
+    /**
+     * Na central o app some sem aviso (Android 10 não guarda o motivo de um app ter sido fechado). A cada
+     * 20 s o app anota a hora e o estado; na abertura seguinte, a última anotação vira uma linha nos
+     * inícios: até quando ele ficou vivo, se estava com o serviço ligado e se a tela estava aberta.
+     */
+    private fun heartbeat() {
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                runCatching {
+                    val c = when (val s = _conn.value) {
+                        is ConnState.Connected -> "conectado"
+                        is ConnState.Connecting -> if (s.name.contains("aguardando")) "aguardando o carro" else "conectando"
+                        is ConnState.Failed -> "falha na conexão"
+                        ConnState.Idle -> "sem conexão"
+                    }
+                    val line = listOf(
+                        System.currentTimeMillis().toString(), c,
+                        if (ObdService.running) "serviço ligado" else "serviço desligado",
+                        if (_appVisible.value) "tela aberta" else "tela fechada",
+                    ).joinToString("|")
+                    aliveFile.writeText(line)
+                }
+                delay(20_000L)
+            }
+        }
+    }
+
+    private fun reportLastAlive() {
+        runCatching {
+            val parts = aliveFile.takeIf { it.exists() }?.readText()?.trim()?.split("|") ?: return
+            val at = parts.getOrNull(0)?.toLongOrNull() ?: return
+            val stamp = SimpleDateFormat("dd/MM HH:mm:ss", Locale.ROOT).format(Date(at))
+            StartLog.add(getApplication(), "antes disso, vivo até $stamp (${parts.drop(1).joinToString(", ")})")
+        }
+    }
+
     init {
         // Aqui, e não no init lá de cima: o Registro só existe a partir deste ponto do arquivo.
         recoverUnfinishedTrips()
+        reportLastAlive()
+        heartbeat()
         StartLog.recent(getApplication(), 5).takeIf { it.isNotEmpty() }?.let { lines ->
             log("Últimos inícios do app:")
             lines.forEach { log("  $it") }

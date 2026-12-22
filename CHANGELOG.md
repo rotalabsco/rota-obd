@@ -15,6 +15,8 @@ O app passa a poder subir sozinho quando a central liga, sem ninguém abrir a te
 
 - **Iniciar junto com a central** (tela Conexão, desligado por padrão). Quando a central liga, o app sobe sem abrir a tela, conecta ao último adaptador e, com "Gravar toda viagem sozinho" ligado, começa a gravar. Se o Android fechar o app no meio do caminho, pede para ele ser religado.
 - **Mais dois jeitos de a central chamar o app.** Na Pajero o app nunca subiu sozinho entre 07 e 09/12: a central parece só dormir ao desligar o carro, e aí o aviso de boot não vem. O app passa a subir também quando um aparelho Bluetooth conecta à central (o celular, ao ligar o carro) e com o aviso de "inicialização rápida" que algumas centrais mandam ao acordar.
+- **Com "Iniciar junto com a central" ligado, o app fica sempre em primeiro plano**, com a notificação "Em espera" mesmo sem adaptador conectado. Depois de uma atualização da central, o app passou a ser fechado assim que saía da tela; antes, ele só ficava em primeiro plano enquanto conectava ou estava conectado.
+- **Até quando o app ficou vivo.** A cada abertura, os inícios ganham uma linha dizendo até que horas o app estava vivo da vez anterior, se estava conectado, com o serviço ligado e com a tela aberta.
 - **Últimos inícios dizem há quanto tempo a central e o app estão ligados.** Central ligada há dias quer dizer que ela só dorme; app recém-aberto quer dizer que ela fechou o app ao dormir.
 - **Últimos inícios no Registro.** O app anota cada vez que subiu e por quê (aberto na tela, a central ligou, o Android religou). A lista também vai na exportação, em `inicios.txt`.
 
